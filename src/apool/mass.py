@@ -1909,9 +1909,20 @@ def summary(spec=None):
                 "влезает" if radial.cycle_time_ms(s) <= P.RADIAL_CYCLE_LIMIT_MS
                 else "НЕ влезает в %.0f мс: лечение — перекидная пружина/кулачок"
                      % P.RADIAL_CYCLE_LIMIT_MS)),
-            ("повторяемость хода", "%.0f мс разброс при 4.2→3.0 В (нужно ≤2)"
-             % (max(r[1] for r in radial.repeatability(s))
-                - min(r[1] for r in radial.repeatability(s)))),
+            # У перекидки амплитуда задана упором, поэтому от шины зависит НЕ
+            # ход, а задержка спуска: пружина от напряжения не зависит вообще,
+            # соленоид — ∝ 1/V².  Допуск на эту задержку — 0.04 мс (см.
+            # `spring.repeatable_jitter_ms`), а не 2 мс: строка честно про фазу.
+            (("повторяемость спуска",
+              "задержка %.1f…%.1f мс при 4.2→3.0 В; вынос от заряда не зависит, "
+              "гуляет фаза (допуск %.2f мс)"
+              % (min(r[1] for r in radial.repeatability(s)),
+                 max(r[1] for r in radial.repeatability(s)),
+                 spring.repeatable_jitter_ms(s)))
+             if tog else
+             ("повторяемость хода", "%.0f мс разброс при 4.2→3.0 В (нужно ≤2)"
+              % (max(r[1] for r in radial.repeatability(s))
+                 - min(r[1] for r in radial.repeatability(s))))),
             ("правка вынос+возврат", "%.0f мДж (%s)"
              % (e_cycle * 1000, "работа пружины" if tog else "мотор")),
             ("обороты", ("%.0f холостых; взвод %.0f мс"
