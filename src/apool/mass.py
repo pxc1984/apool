@@ -1,4 +1,4 @@
-"""Вариант 4: перемещаемая масса на рейке внутри шара.
+"""Вариант 4.1: эксцентриковый груз на диске внутри шара.
 
 Это независимая модель, а не правка маховика. Маховик остаётся на месте
 (`ball.py`, `drive.py`, `control.py`) и продолжает считаться; здесь только
@@ -6,30 +6,38 @@
 
 Что считается и почему именно так
 ---------------------------------
-1. Груз массы m_s на плече d даёт момент относительно пятна контакта
-   `τ = m_s·g·d` и разгоняет шар `a = τ·r/(I + M·r²)`. Здесь I — честный
-   момент качения сборки: оболочка, неподвижная начинка, балласт и сам груз;
-   у груза, вынесенного на d, появляется слагаемое `m_s·d²` относительно осей,
-   перпендикулярных его оси. При d=0 груз стоит в центре, и по конструкции
-   `I/(M·r²) = 0.40`, как у бильярдного шара.
-2. Ход груза ограничен сферой полости, а не заданием. Для цилиндра массы m_s
-   вдоль оси хода максимум выноса центра — `d_max = sqrt(R_in² − r²) − h/2`
-   при объёме `π·r²·h = m_s/ρ`. Для 40 г стали и стенки 4 мм это 16.1 мм, а не
-   заявленные 25 мм; 25 мм не влезает в шар Ø57.15 мм ни при какой форме.
-3. Ориентация. Груз толкает шар вдоль горизонтальной проекции своей оси.
-   При кате прямо ось, перпендикулярная кату (совпадающая с осью качения),
-   остаётся горизонтальной и поперечной всё время; её поперечная компонента
-   `u_y` не зависит от фазы. Компонента в плоскости качения вращается с фазой
-   `θ = s/R` и за ход усредняется с коэффициентом `sinc(v·t/(2R))`. Поэтому
-   одна ось даёт поперечную правку в среднем `E|u_y| = 0.5` от максимума
-   (для случайной ориентации), а в ~30% положений — меньше 0.3 от максимума.
-   Две ортогональные оси дают любую горизонтальную пару и `E[sinα] = π/4`.
-4. Фаза от гироскопа: остаточный дрейф 0.5°/с за 1 с и дрожание 0.5 мс дают
-   ошибку фазы 0.6–1.5° на 0.1–1.0 м/с; цена — доли миллиметра на метр при
-   правке 5 мм/м. Убивает не гироскоп, а ориентация оси.
-5. Энергия: один полный ход туда-обратно — единицы мДж механики и ~20 мДж
-   электрики с учётом КПД и подъёма; батарея 1S 100 мА·ч — десятки тысяч
-   полных ходов, на практике заряд ограничен standby.
+1. Груз — стальной сектор кольца 40 г, сидящий на диске. Диск вращается
+   мотором вокруг оси, проходящей через центр шара, поэтому вектор выноса
+   можно повернуть в любую сторону. Момент относительно пятна контакта тот же,
+   что у рейки: `τ = m_s·g·d·sin θ`, где θ — угол между выносом и вертикалью;
+   `a = τ·r/(I + M·r²)`. Разница с рейкой не в формуле, а в том, что у рейки
+   вынос лежит на фиксированной прямой, а у диска — в плоскости и вращается.
+2. Направление тяги. Ось диска горизонтальна и перпендикулярна оси кату, поэтому
+   плоскость диска содержит ось кату. Отсюда разложение выноса на компоненту
+   вдоль оси кату (поперечная: она же боковая, она же та, которой рулят) и
+   компоненту в плоскости кату. Поперечная при кате не меняется — вектор вдоль
+   оси вращения инвариантен, — и мотор её не ведёт. Компоненту в плоскости кату
+   рама уносит со скоростью `ω = v/r`, и чтобы она осталась горизонтальной,
+   мотор должен крутиться против рамы; на это тратится ток. Поэтому обещание
+   честное: боковая тяга — всегда и бесплатно по скорости, продольная — до
+   скорости, где линии мотор-скорость хватает момента. Проверка масштаба: за
+   полную правку (90° и обратно, 112 мс) на 1 м/с рама поворачивается на 224°
+   (а переворот на 180° занимает 91 мс и 183° рамы), то есть у рейки
+   направление тяги за одну правку переворачивается, а у диска его ведут.
+3. Геометрия. Груз — сектор кольца `r1..r2`, толщина `t` по оси диска; его
+   габарит в сфере `sqrt(r2² + (t/2)²)` должен быть меньше `R_in`. Это
+   единственное ограничение хода: у диска нет «конца рейки», вынос постоянный,
+   а мотор на оси не отнимает места у груза (он за плоскостью диска).
+4. Статический баланс — отдельный узел. Мотор стоит на оси и в баланс не
+   входит; остальные узлы расставлены по азимутам, их векторная сумма даёт
+   `U` в г·мм. Балласт снимает `U`, остаток — повторяемость сборки
+   `MS_BALANCE_TOL_GMM`. Из остатка выводится `e` и минимальная скорость, при
+   которой шар перекатывается через свою тяжёлую сторону.
+5. Энергия. Считается по одной паспортной строке мотора: `K` и `R` выводятся
+   из 6 В / 1000 об/мин / 0.10 А / 39.2 мН·м, ток в каждой точке траектории —
+   `I = (V − K·ω)/R`. Ток холостого хода входит в модель через трение
+   `τ_тр = K·I_0`, поэтому «20 мДж на правку» без тока мотора больше не
+   получается: цифра выходит из интегрирования мощности.
 
 Все числа с метками [дано]/[выведено] — в docs/design.md §11 и docs/chain.md.
 """
@@ -40,7 +48,7 @@ import math
 from . import params as P
 
 # ---------------------------------------------------------------------------
-# Геометрия и масса
+# Оболочка и полость
 
 def outer_r():
     return P.BALL_D / 2.0 / 1000.0
@@ -50,8 +58,12 @@ def inner_r():
     return outer_r() - P.MS_WALL_MM / 1000.0
 
 
-def shell_mass(ms_g=None):
-    """Масса оболочки Al 6061, кг."""
+def inner_r_mm():
+    return inner_r() * 1000.0
+
+
+def shell_mass():
+    """Масса оболочки Al 6061, кг.  [выведено]"""
     ro, ri = outer_r(), inner_r()
     return P.AL_RHO * 4.0 / 3.0 * math.pi * (ro ** 3 - ri ** 3)
 
@@ -62,151 +74,177 @@ def shell_c():
     return 0.4 * (ro ** 5 - ri ** 5) / (ro ** 3 - ri ** 3) / r ** 2
 
 
-def fixed_mass_g():
-    """Неподвижная начинка, г (без подвижного груза и балласта).  [дано]"""
-    return math.fsum(P.MS_FIXED_G.values())
+# ---------------------------------------------------------------------------
+# Груз: сектор кольца r1..r2, дуга 2α, толщина t по оси диска.
+
+def load_phi_rad():
+    """Угол сектора, рад.  [дано] MS_LOAD_ANGLE_DEG."""
+    return math.radians(P.MS_LOAD_ANGLE_DEG)
 
 
-def _mass_volume_mm3(ms_g):
-    return ms_g / 1000.0 / P.MS_MASS_RHO * 1e9
+def load_area_mm2():
+    """Площадь сектора кольца: α·(r2²−r1²) при полном угле 2α.  [выведено]"""
+    return 0.5 * load_phi_rad() * (P.MS_LOAD_R2_MM ** 2 - P.MS_LOAD_R1_MM ** 2)
 
 
-def _offset_for_radius(r_mm, ms_g):
-    """Вынос центра цилиндра радиуса r, мм, при касании сферы полости."""
-    v = _mass_volume_mm3(ms_g)
-    h = v / (math.pi * r_mm * r_mm)
-    rin = inner_r() * 1000.0
-    return math.sqrt(max(0.0, rin * rin - r_mm * r_mm)) - h / 2.0
+def load_mass_g():
+    """Масса груза из его геометрии, г. Должна совпасть с MS_M_G.  [выведено]"""
+    return load_area_mm2() * P.MS_LOAD_T_MM * P.MS_MASS_RHO * 1e-6
 
 
-@functools.lru_cache(maxsize=32)
-def moving_geometry(ms_g=None):
-    """(r, h, d_max), мм: оптимальный цилиндр груза и его максимальный вынос.
+def load_cm_mm():
+    """Радиус центра масс сектора кольца, мм.  [выведено]
 
-    Максимум `sqrt(R_in²−r²) − V/(2πr²)` ищется золотым сечением на (0, R_in):
-    у функции один максимум.  [выведено] из объёма и сферы полости.
+    r_c = (2·sin α)/(3α) · (r2³−r1³)/(r2²−r1²).
     """
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    rin = inner_r() * 1000.0
-    lo, hi = 1e-3, rin * 0.999999
-    phi = (math.sqrt(5.0) - 1.0) / 2.0
-    c, d = hi - phi * (hi - lo), lo + phi * (hi - lo)
-    fc, fd = _offset_for_radius(c, ms_g), _offset_for_radius(d, ms_g)
-    for _ in range(80):
-        if fc < fd:
-            lo, c, fc = c, d, fd
-            d = lo + phi * (hi - lo)
-            fd = _offset_for_radius(d, ms_g)
-        else:
-            hi, d, fd = d, c, fc
-            c = hi - phi * (hi - lo)
-            fc = _offset_for_radius(c, ms_g)
-    r = (lo + hi) / 2.0
-    return r, _mass_volume_mm3(ms_g) / (math.pi * r * r), _offset_for_radius(r, ms_g)
+    a = load_phi_rad() / 2.0
+    r1, r2 = P.MS_LOAD_R1_MM, P.MS_LOAD_R2_MM
+    return (2.0 * math.sin(a) / (3.0 * a)) * (r2 ** 3 - r1 ** 3) / (r2 ** 2 - r1 ** 2)
 
 
-def max_offset_mm(ms_g=None):
-    """Максимальный вынос центра груза из центра шара, мм.  [выведено]"""
-    return moving_geometry(ms_g)[2]
+def load_envelope_mm():
+    """Габарит груза в сфере: sqrt(r2² + (t/2)²), мм.  [выведено]"""
+    return math.hypot(P.MS_LOAD_R2_MM, P.MS_LOAD_T_MM / 2.0)
 
 
-def ballast_g(ms_g=None):
-    """Замыкающий балласт у экватора: добирает сборку до 170 г.  [выведено]"""
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    return (P.BALL_M - shell_mass() * 1000.0 - P.MS_SEAM_G
-            - fixed_mass_g() - ms_g)
+def load_inertia():
+    """Моменты груза, кг·м²: (I оси диска, I оси качения через ЦМ, k² мм²).
+
+    Ось качения перпендикулярна выносу и лежит в плоскости диска — это ось y.
+    I_y(центр) = ρt·(r2⁴−r1⁴)/4·(α + sin2α/2); о ЦМ — минус m·r_c².
+    [выведено]
+    """
+    a = load_phi_rad() / 2.0
+    r1, r2 = P.MS_LOAD_R1_MM, P.MS_LOAD_R2_MM
+    k = P.MS_MASS_RHO / 1e9 * P.MS_LOAD_T_MM * (r2 ** 4 - r1 ** 4) / 4.0 * 1e-6
+    m = load_mass_g() / 1000.0
+    i_axis = k * load_phi_rad()
+    i_y_center = k * (a + math.sin(2 * a) / 2.0)
+    i_roll = i_y_center - m * (load_cm_mm() / 1000.0) ** 2
+    return i_axis, i_roll, i_roll / m * 1e6
 
 
-def mass_budget(ms_g=None):
-    """Спецификация: (номер, узел, масса г). Сумма — ровно 170 г."""
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    r, h, dmax = moving_geometry(ms_g)
-    rows = [
-        (1, "оболочка Al 6061, стенка %.1f мм" % P.MS_WALL_MM, shell_mass() * 1000.0),
-        (2, "шов по экватору", P.MS_SEAM_G),
-    ]
-    n = 3
-    for name, g in P.MS_FIXED_G.items():
-        rows.append((n, name, g))
-        n += 1
-    rows.append((9, "груз сталь Ø%.1f×%.1f мм (ход до %.1f мм)" % (2 * r, h, dmax), ms_g))
-    rows.append((10, "балласт сталь у экватора", ballast_g(ms_g)))
-    return rows
-
-
-def closure_error(ms_g=None):
-    """Неувязка массового бюджета, г. Должна быть ноль."""
-    return sum(r[2] for r in mass_budget(ms_g)) - P.BALL_M
+def max_offset_mm():
+    """Вынос центра масс груза, мм — постоянный, не «ход».  [выведено]"""
+    return load_cm_mm()
 
 
 # ---------------------------------------------------------------------------
-# Момент инерции. Ось x — ось хода груза ("screw"), y/z — перпендикулярны.
+# Бюджет масс: сверху вниз, балласт — вход.
 
-def inertia_components(ms_g=None, d_mm=0.0):
-    """(ключ, масса кг, I_x, I_y) по узлам. I_y = I_z.  [выведено]"""
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    r_out = outer_r()
-    m_shell = shell_mass()
-    i_shell = m_shell * shell_c() * r_out ** 2
-    m_seam = P.MS_SEAM_G / 1000.0
-    i_seam = m_seam * (2.0 / 3.0) * r_out ** 2
-    m_fixed = fixed_mass_g() / 1000.0
-    i_fixed = m_fixed * P.MS_FIXED_C * r_out ** 2
-    m_bal = ballast_g(ms_g) / 1000.0
-    r_bal = (inner_r() * 1000.0 - P.MS_RIM_GAP_MM) / 1000.0
-    i_bal = m_bal * 0.5 * (r_bal / r_out) ** 2 * r_out ** 2
-    r_m, h_m, _ = moving_geometry(ms_g)
-    r_m, h_m = r_m / 1000.0, h_m / 1000.0
-    m_mov = ms_g / 1000.0
-    d = d_mm / 1000.0
-    i_mov_x = 0.5 * m_mov * r_m ** 2
-    i_mov_y = m_mov * (h_m ** 2 / 12.0 + r_m ** 2 / 4.0 + d ** 2)
-    return [
-        ("оболочка", m_shell, i_shell, i_shell),
-        ("шов", m_seam, i_seam, i_seam),
-        ("начинка", m_fixed, i_fixed, i_fixed),
-        ("балласт", m_bal, i_bal, i_bal),
-        ("груз", m_mov, i_mov_x, i_mov_y),
+def fixed_mass_g():
+    """Неподвижная начинка без груза и балласта, г.  [дано]"""
+    return math.fsum(m for _, m, _, _, _ in P.MS_PARTS)
+
+
+def shell_mass_g():
+    return shell_mass() * 1000.0
+
+
+def ballast_g():
+    """Балласт, г. ВХОД, а не остаток: шайбы ставятся на весах.
+
+    В итерации 03 балласт считался как `170 − всё остальное`, из-за чего
+    `closure_error()` было тождественным нулём. Здесь это константа
+    `MS_BALLAST_G`; недобор или перебор виден в `closure_error()`.  [дано]
+    """
+    return P.MS_BALLAST_G
+
+
+def mass_budget():
+    """Спецификация: (номер, узел, масса г). Сумма — сверху вниз, не 170.  [выведено]"""
+    rows = [
+        (1, "оболочка Al 6061, стенка %.1f мм" % P.MS_WALL_MM, shell_mass_g()),
+        (2, "шов по экватору", P.MS_SEAM_G),
     ]
+    n = 3
+    for name, m_g, _, _, _ in P.MS_PARTS:
+        rows.append((n, name, m_g))
+        n += 1
+    rows.append((n, "груз-сектор сталь %.0f г" % P.MS_M_G, load_mass_g()))
+    rows.append((n + 1, "балансировочные шайбы Pb", ballast_g()))
+    return rows
 
 
-def inertia_ratio(ms_g=None, d_mm=0.0, axis="perp"):
-    """I/(M·R²) при грузе на d. axis: "screw" | "perp" | "iso".  [выведено]"""
-    comps = inertia_components(ms_g, d_mm)
-    ix = math.fsum(c[2] for c in comps)
-    iy = math.fsum(c[3] for c in comps)
-    i = ix if axis == "screw" else (iy if axis == "perp" else (2.0 * iy + ix) / 3.0)
-    return i / ((P.BALL_M / 1000.0) * outer_r() ** 2)
+def closure_error():
+    """Неувязка бюджета, г: сумма деталей минус 170.  [выведено]
+
+    Не тождественный ноль: любая правка массы узла видна здесь. Тест
+    `test_budget_breaks_when_a_part_grows` вбрасывает +10 г и требует, чтобы
+    число разошлось.
+    """
+    return sum(r[2] for r in mass_budget()) - P.BALL_M
 
 
-def inertia_ratio_delta(ms_g=None, d_mm=0.0):
-    """Насколько вынос груза поднимает I/(M·R²) относительно покоя.  [выведено]"""
-    return inertia_ratio(ms_g, d_mm, "perp") - inertia_ratio(ms_g, 0.0, "perp")
+def mass_slack_g():
+    """Сколько осталось до 170 г (минус — перебор).  [выведено]"""
+    return -closure_error()
+
+
+# ---------------------------------------------------------------------------
+# Момент инерции: по узлам, с их радиусами, без подгоночного коэффициента.
+
+def inertia_parts():
+    """(узел, масса кг, c = I/(m·R²)) по узлам.  [выведено]
+
+    c = (r² + k²)/R², где r — радиус ЦМ узла, k — его радиус инерции вокруг
+    своей оси. Для шара и шва c берётся из их собственных формул.
+    """
+    r_out = outer_r()
+    _, _, k2_load = load_inertia()
+    parts = [("оболочка", shell_mass(), shell_c()),
+             ("шов", P.MS_SEAM_G / 1000.0, 2.0 / 3.0)]
+    for name, m_g, r_mm, _, k2 in P.MS_PARTS:
+        c = (r_mm ** 2 + k2) / (r_out * 1000.0) ** 2
+        parts.append((name, m_g / 1000.0, c))
+    parts.append(("груз-сектор", load_mass_g() / 1000.0,
+                  (load_cm_mm() ** 2 + k2_load) / (r_out * 1000.0) ** 2))
+    parts.append(("балансировочные шайбы", ballast_g() / 1000.0,
+                  (P.MS_BALLAST_R_MM ** 2) / (r_out * 1000.0) ** 2))
+    return parts
+
+
+def inertia_ratio(axis="iso"):
+    """I/(M·R²). axis: "iso" — средний по осям, "roll" — ось качения.
+
+    У диска ось качения лежит в плоскости диска и перпендикулярна выносу,
+    поэтому для неё `c` груза = (d² + k²)/R²; для изотропной оценки то же
+    значение годится как среднее.  [выведено]
+    """
+    total = math.fsum(m for _, m, _ in inertia_parts())
+    weighted = math.fsum(m * c for _, m, c in inertia_parts())
+    if abs(total * 1000.0 - P.BALL_M) > 0.1:
+        raise ValueError("инерция считается по сборке не в 170 г: "
+                         "%.2f г" % (total * 1000.0))
+    return weighted / total
 
 
 # ---------------------------------------------------------------------------
 # Момент, ускорение, потолок сцепления
 
-def torque_nm(ms_g=None, d_mm=None):
-    """Момент от смещённого груза: m_s·g·d.  [выведено]"""
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    d_mm = max_offset_mm(ms_g) if d_mm is None else d_mm
-    return ms_g / 1000.0 * P.G * d_mm / 1000.0
+def torque_nm(theta_deg=90.0):
+    """Момент от выноса: m_s·g·d·sin θ, Н·м. Максимум при θ=90°.  [выведено]"""
+    return (P.MS_M_G / 1000.0 * P.G * max_offset_mm() / 1000.0
+            * math.sin(math.radians(theta_deg)))
 
 
-def accel_mps2(ms_g=None, d_mm=None, axis="perp"):
-    """Ускорение шара: τ·R/(I + M·R²).  [выведено]
-
-    I берётся для сборки с тем же грузом и его выносом d. axis="perp" — ось
-    качения перпендикулярна оси хода (груз добавляет m_s·d²), "screw" — ось
-    качения совпадает с осью хода (слагаемого нет).
-    """
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    d_mm = max_offset_mm(ms_g) if d_mm is None else d_mm
+def accel_mps2(theta_deg=90.0):
+    """Ускорение шара: τ·R/(I + M·R²), м/с².  [выведено]"""
     m = P.BALL_M / 1000.0
     r = outer_r()
-    i = inertia_ratio(ms_g, d_mm, axis) * m * r ** 2
-    return torque_nm(ms_g, d_mm) * r / (i + m * r ** 2)
+    i = inertia_ratio("roll") * m * r ** 2
+    return torque_nm(theta_deg) * r / (i + m * r ** 2)
+
+
+def thrust_vector(azimuth_deg, theta_deg=90.0):
+    """Вектор тяги в земной системе при выносе на азимут, м/с².  [выведено]
+
+    Тяга направлена В СТОРОНУ выноса (груз тянет шар за собой). Знак тяги
+    равен знаку проекции выноса — это и проверяет тест на знак.
+    """
+    a = accel_mps2(theta_deg)
+    az = math.radians(azimuth_deg)
+    return a * math.cos(az), a * math.sin(az)
 
 
 def slip_ceiling():
@@ -214,240 +252,404 @@ def slip_ceiling():
     return P.MU_CLOTH * P.G
 
 
-def slip_fraction(ms_g=None, d_mm=None, axis="perp"):
-    """Какую долю μ·g занимает разгон при данном выносе."""
-    return accel_mps2(ms_g, d_mm, axis) / slip_ceiling()
+def slip_fraction(theta_deg=90.0):
+    return accel_mps2(theta_deg) / slip_ceiling()
 
 
-def geometry_table():
-    """Строки по массам 10..60 г: заявленный d=25 и реальный d_max.  [выведено]"""
-    out = []
-    for ms_g in (10.0, 20.0, 30.0, 40.0, 60.0):
-        dmax = max_offset_mm(ms_g)
-        out.append({
-            "m_g": ms_g,
-            "d_claim": P.MS_D_CLAIM_MM,
-            "tau_claim_mNm": torque_nm(ms_g, P.MS_D_CLAIM_MM) * 1000.0,
-            "a_claim": accel_mps2(ms_g, P.MS_D_CLAIM_MM, "perp"),
-            "d_max": dmax,
-            "tau_real_mNm": torque_nm(ms_g, dmax) * 1000.0,
-            "a_real": accel_mps2(ms_g, dmax, "perp"),
-            "a_real_screw": accel_mps2(ms_g, dmax, "screw"),
-            "slip_frac": slip_fraction(ms_g, dmax, "perp"),
-        })
+def curvature_m(a=None, v=1.0):
+    """Радиус кривизны пути при постоянной боковой тяге: v²/a, м.  [выведено]"""
+    a = accel_mps2() if a is None else a
+    return v * v / a
+
+
+def correction_mm_per_m(v, a=None):
+    """Боковое смещение за метр пути при постоянной тяге, мм/м.  [выведено]
+
+    Δy = a·t²/2 при t = 1/v: поправка = a/(2v²) м на метр = 500·a/v² мм/м.
+    Величина ограничена геометрией пути, поэтому в README она даётся вместе
+    с радиусом кривизны, а не как обещание.
+    """
+    if v <= 0.0:
+        raise ValueError("скорость должна быть положительной")
+    a = accel_mps2() if a is None else a
+    return 500.0 * a / (v * v)
+
+
+def azimuth_fraction_rack(angle_deg):
+    """Доля тяги рейки в зависимости от угла между осью рейки и осью кату.
+
+    φ — угол между осью рейки и осью кату (осью качения). Поперечная (боковая)
+    компонента выноса = `|cos φ|`; знак задан сборкой, а в положении φ=90° её
+    нет вовсе — рейка толкает только вдоль кату. У диска, плоскость которого
+    содержит ось кату, эта доля равна единице в любом φ: вынос поворачивается.
+    [выведено]
+    """
+    return abs(math.cos(math.radians(angle_deg)))
+
+
+# ---------------------------------------------------------------------------
+# Мотор: одна паспортная строка, остальное выводится.
+
+def motor_k():
+    """K = K_e = K_t, Н·м/А = В·с/рад.  [выведено] из паспортной строки.
+
+    Условия: холостой ход `K·I_0 = (V_r − K·ω_0)/R` (момент трения
+    уравновешен), stall `K·I_s = τ_s`, `I_s = V_r/R`. Отсюда
+    `K = (V_r − I_0·V_r/I_s)/ω_0`, а `I_s` находится из `K = τ_s/I_s`.
+    """
+    v_r = P.MS_MOTOR_V_RATED
+    w0 = P.MS_MOTOR_RPM_RATED * 2.0 * math.pi / 60.0
+    tau_s = P.MS_MOTOR_STALL_NM
+    i0 = P.MS_MOTOR_IDLE_A
+    # τ_s/I_s = (V_r − I_0·V_r/I_s)/ω_0  ->  I_s = (V_r + ... ) решается точно:
+    # τ_s·ω_0/I_s = V_r − V_r·I_0/I_s  ->  τ_s·ω_0 = V_r·I_s − V_r·I_0
+    i_s = (tau_s * w0 / v_r) + i0
+    return tau_s / i_s
+
+
+def motor_r_ohm():
+    """Сопротивление обмотки: R = V_r/I_s.  [выведено]"""
+    i_s = P.MS_MOTOR_STALL_NM / motor_k()
+    return P.MS_MOTOR_V_RATED / i_s
+
+
+def motor_stall_current_a():
+    """Ток stall: τ_s/K.  [выведено] — 0.78 А, а не 0.16 А из чужой строки."""
+    return P.MS_MOTOR_STALL_NM / motor_k()
+
+
+def motor_omega0(v_bus):
+    """Холостая скорость на шине v_bus, рад/с: (V − I_0·R)/K.  [выведено]"""
+    return (v_bus - P.MS_MOTOR_IDLE_A * motor_r_ohm()) / motor_k()
+
+
+def motor_rpm(v_bus):
+    """Холостые обороты на шине v_bus.  [выведено]"""
+    return motor_omega0(v_bus) * 60.0 / (2.0 * math.pi)
+
+
+def motor_current_a(v_bus, omega):
+    """Ток мотора в рабочей точке: I = (V − K·ω)/R, не меньше нуля.  [выведено]"""
+    return max(0.0, (v_bus - motor_k() * omega) / motor_r_ohm())
+
+
+def motor_torque_nm(v_bus, omega):
+    """Момент на валу: K·I − K·I_0 (трение холостого хода).  [выведено]"""
+    return motor_k() * (motor_current_a(v_bus, omega) - P.MS_MOTOR_IDLE_A)
+
+
+def required_rpm(flip_s=None):
+    """Обороты вала, чтобы перевернуть вынос на 180° за flip_s: 0.5 об/с.  [выведено]"""
+    flip_s = P.MS_FLIP_S if flip_s is None else flip_s
+    return 0.5 / flip_s * 60.0
+
+
+def load_inertia_total():
+    """Инерция груза с носителем относительно оси диска, кг·м².  [выведено]"""
+    i_axis, _, _ = load_inertia()
+    j_carrier = 0.0
+    for name, m_g, r_mm, _, k2 in P.MS_PARTS:
+        if "диск" in name:
+            j_carrier = m_g / 1000.0 * (r_mm ** 2 + k2) / 1e6
+    return i_axis + j_carrier
+
+
+def flip_kinematics(v_bus=None, angle_deg=180.0, steps=8000):
+    """Поворот выноса на angle_deg: (время с, ω_max рад/с, энергия Дж).  [выведено]
+
+    Численное интегрирование θ'' = (τ_мотора(ω) − m_s·g·d·sin θ)/J с линией
+    мотор-скорость из паспорта; энергия — интеграл V·I по времени.
+    """
+    v_bus = P.MS_BATT_V if v_bus is None else v_bus
+    j = load_inertia_total()
+    tau_g = P.MS_M_G / 1000.0 * P.G * max_offset_mm() / 1000.0
+    dt = 5e-5
+    th_target = math.radians(angle_deg)
+    th = w = t = e = 0.0
+    w_max = 0.0
+    for _ in range(steps):
+        tq = motor_torque_nm(v_bus, w) - tau_g * math.sin(th)
+        if tq <= 0.0 and w <= 0.0:
+            break
+        w += tq / j * dt
+        w = max(0.0, w)
+        w_max = max(w_max, w)
+        th += w * dt
+        e += v_bus * motor_current_a(v_bus, w) * dt
+        t += dt
+        if th >= th_target:
+            break
+    return t, w_max, e
+
+
+def flip_time_s(v_bus=None):
+    return flip_kinematics(v_bus)[0]
+
+
+def hold_current_a(v_roll=0.0):
+    """Ток, чтобы компонента выноса в плоскости кату не ушла вниз, А.  [выведено]
+
+    Рама уносит её со скоростью `ω = v/r`; чтобы она осталась горизонтальной,
+    мотор должен крутиться против рамы с той же скоростью. Поперечная
+    компонента (вдоль оси кату) вращением рамы не меняется и тока не стоит.
+    """
+    omega = v_roll / outer_r()
+    return motor_current_a(P.MS_BATT_V, omega)
+
+
+def hold_limit_mps():
+    """Скорость, выше которой момента не хватает держать вынос горизонтально."""
+    tau_needed = P.MS_M_G / 1000.0 * P.G * max_offset_mm() / 1000.0
+    k, r = motor_k(), motor_r_ohm()
+    # K·((V − K·ω)/R − I0) = τ  ->  ω = (V − R(τ/K + I0))/K
+    omega = (P.MS_BATT_V - r * (tau_needed / k + P.MS_MOTOR_IDLE_A)) / k
+    return max(0.0, omega) * outer_r()
+
+
+# ---------------------------------------------------------------------------
+# Статический баланс и минимальная скорость
+
+def pendulum_omega_rad_s():
+    """Собственная частота груза как маятника на оси, рад/с.  [выведено]
+
+    Груз не закреплён на корпусе: без питания он висит вниз и качается.
+    Момент инерции — относительно оси качения через его ЦМ:
+    `I = I_цм + m·d²`, возвращающий момент `m·g·d·sin θ`.
+    """
+    m_kg = load_mass_g() / 1000.0
+    d_m = max_offset_mm() / 1000.0
+    j = load_inertia()[1] + m_kg * d_m * d_m
+    return math.sqrt(m_kg * P.G * d_m / j)
+
+
+def hang_free_speed_mps():
+    """Скорость ката, выше которой груз уже не висит сам, м/с.  [выведено]
+
+    Рама поворачивается с `ω = v/r`; когда это быстрее собственной частоты
+    маятника, груз отстаёт, и его приходится вести мотором (см.
+    `hold_current_a`). Ниже этой скорости мотор не нужен вовсе.
+    """
+    return outer_r() * pendulum_omega_rad_s()
+
+
+def unbalance_gmm():
+    """Несбалансированный момент сборки без подгонки: |Σ m·r·e^{iφ}|, г·мм.
+
+    Мотор на оси в сумму не входит (r=0) — это и есть главное отличие от
+    рейки, где мотор сидел сбоку от оси хода.  [выведено]
+    """
+    ux = uy = 0.0
+    for name, m_g, r_mm, az, _ in P.MS_PARTS:
+        ux += m_g * r_mm * math.cos(math.radians(az))
+        uy += m_g * r_mm * math.sin(math.radians(az))
+    return math.hypot(ux, uy)
+
+
+def unbalance_azimuth_deg():
+    """Азимут, противоположный несбалансированному моменту, °.  [выведено]"""
+    ux = uy = 0.0
+    for name, m_g, r_mm, az, _ in P.MS_PARTS:
+        ux += m_g * r_mm * math.cos(math.radians(az))
+        uy += m_g * r_mm * math.sin(math.radians(az))
+    return math.degrees(math.atan2(-uy, -ux)) % 360.0
+
+
+def trim_mass_g():
+    """Сколько балласта надо сдвинуть на азимут подгонки, г.  [выведено]"""
+    return unbalance_gmm() / P.MS_BALLAST_R_MM
+
+
+def residual_unbalance_gmm():
+    """Остаток после подгонки: повторяемость сборки, г·мм.  [дано]"""
+    return P.MS_BALANCE_TOL_GMM
+
+
+def com_offset_mm():
+    """Остаточное смещение центра масс сборки e, мм.  [выведено]"""
+    return residual_unbalance_gmm() / P.BALL_M
+
+
+def barrier_j():
+    """Потенциальный барьер тяжёлой стороны: M·g·2e, Дж.  [выведено]"""
+    return P.BALL_M / 1000.0 * P.G * 2.0 * com_offset_mm() / 1000.0
+
+
+def v_min_mps():
+    """Минимальная скорость, при которой шар перекатывается через барьер.  [выведено]
+
+    Кинетика качения ½·M·(1+I/(M·R²))·v² = M·g·2e  ->  v_min = sqrt(4·g·e/(1+i)).
+    """
+    return math.sqrt(2.0 * barrier_j()
+                     / (P.BALL_M / 1000.0 * (1.0 + inertia_ratio("roll"))))
+
+
+def v_min_for_e_mm(e_mm):
+    """То же для произвольного e — для кривой на листе.  [выведено]"""
+    return math.sqrt(4.0 * P.G * e_mm / 1000.0 / (1.0 + inertia_ratio("roll")))
+
+
+# ---------------------------------------------------------------------------
+# Энергия и батарея
+
+def battery_j():
+    """Энергия 1S 100 мА·ч, Дж.  [дано]"""
+    return P.MS_BATT_V * P.MS_BATT_AH * 3600.0
+
+
+def energy_per_correction_j():
+    """Электрика полной правки: вынос на 90° и возврат, интеграл V·I.  [выведено]
+
+    Покой — груз висит вниз; полная тяга — вынос горизонтален (90°). Обратно
+    тоже 90°, поэтому два плеча. Переворот на 180° (смена знака тяги) дороже
+    и в «правку» не входит — он в листе как худший случай.
+    """
+    _, _, e = flip_kinematics(P.MS_BATT_V, 90.0)
+    return 2.0 * e
+
+
+def corrections_per_charge():
+    """Правок на заряд при нулевом ожидании (только мотор).  [выведено]"""
+    return battery_j() / energy_per_correction_j()
+
+
+def standby_hours():
+    """Часов работы в ожидании при измеренном токе ESP32-C3.  [выведено]"""
+    return P.MS_BATT_AH * 1000.0 / P.MS_STANDBY_MA
+
+
+def light_sleep_hours():
+    """Часов хранения в light sleep (радио и IMU выключены).  [выведено]"""
+    return P.MS_BATT_AH * 1000.0 / P.MS_LIGHTSLEEP_MA
+
+
+def motor_avg_current_a(rate_hz=1.0):
+    """Средний ток мотора при rate_hz правок в секунду, А.  [выведено]"""
+    return energy_per_correction_j() / P.MS_BATT_V * rate_hz
+
+
+def play_hours(rate_hz=1.0):
+    """Часов игры при rate_hz правок в секунду и BLE-connected.  [выведено]"""
+    i = P.MS_STANDBY_MA / 1000.0 + motor_avg_current_a(rate_hz)
+    return P.MS_BATT_AH / i
+
+
+def corrections_in_play(rate_hz=1.0):
+    """Правок за один заряд при rate_hz правок в секунду.  [выведено]"""
+    return play_hours(rate_hz) * 3600.0 * rate_hz
+
+
+# ---------------------------------------------------------------------------
+# Механизм: диск против рейки (история 4.0)
+
+def rack_radial_stack_mm():
+    """Радиальный стек рейки: груз + рейка + шестерня + полмотора, мм.  [выведено]
+
+    При грузе r=11 стек 23.5 мм влезает в R_in=24.575, и ход падает до 15.27 мм;
+    при прежнем r=13.5 стек 26.0 мм не влезает. Это и был довод итерации 03.
+    """
+    r_load = P.MS_RACK_LOAD_R_MM
+    return r_load + 3.0 + 3.5 + P.MS_MOTOR_GEAR * 0.0 + 6.0
+
+
+def mechanism_rows():
+    """Сравнение: диск 4.1 (действующий) и рейка 4.0.  [выведено] + [дано] цены.
+
+    Mass_g и price — механизм без груза и без оболочки: то, что добавляется к
+    шару ради привода. Диск: носитель 3.0 + ось и подшипники 1.5 + энкодер 1.5.
+    Рейка: рейка с шестернёй 3.72 + направляющие 5.77 + подшипники 2.0.
+    """
+    t_flip, w_max, _ = flip_kinematics(P.MS_BATT_V)
+    d = max_offset_mm() / 1000.0
+    a_rack = (P.MS_M_G / 1000.0 * P.G * P.MS_RACK_STROKE_MM / 1000.0
+              * outer_r() / ((P.BALL_M / 1000.0) * (1.0 + inertia_ratio("roll"))
+                             * outer_r() ** 2))
+    rows = [
+        {
+            "name": "диск с грузом (4.1)",
+            "active": True,
+            "directions": "плоскость: любой азимут, любой знак",
+            "accel_mps2": accel_mps2(),
+            "stroke": "вынос %.1f мм, переворот 180°" % (d * 1000.0),
+            "time_s": t_flip,
+            "mass_g": 3.0 + 1.5 + 1.5,
+            "price": 2.0 + 2.0,
+            "backlash": "0.09° по энкодеру на выходе",
+            "holding": "висит вниз, момент 0",
+        },
+        {
+            "name": "рейка m0.5 z12 (4.0)",
+            "active": False,
+            "directions": "линия: поперечная компонента, знак задан сборкой",
+            "accel_mps2": a_rack,
+            "stroke": "ход %.2f мм (при r=11)" % P.MS_RACK_STROKE_MM,
+            "time_s": P.MS_RACK_STROKE_S,
+            "mass_g": P.MS_RACK_FIXED_G,
+            "price": P.MS_RACK_PRICE,
+            "backlash": "50 мкм рейки + люфт редуктора",
+            "holding": "нужен детент: рейка не самотормозящая",
+        },
+    ]
+    return rows
+
+
+def mechanism_better():
+    """Почему выбран диск: (лучше по направлениям, масса, цена, что хуже)."""
+    rows = {r["name"]: r for r in mechanism_rows()}
+    disc = rows["диск с грузом (4.1)"]
+    rack = rows["рейка m0.5 z12 (4.0)"]
+    return {
+        "directions": True,
+        "mass_delta_g": disc["mass_g"] - rack["mass_g"],
+        "price_delta": disc["price"] - rack["price"],
+        "accel_ratio": disc["accel_mps2"] / rack["accel_mps2"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Контракт битка: застрявший вынос
+
+def com_offset_stuck_mm(theta_deg=90.0):
+    """Вынос ЦМ, если груз застрял горизонтально: m_s·d·sinθ/M, мм.  [выведено]"""
+    return (P.MS_M_G * max_offset_mm() * math.sin(math.radians(theta_deg))
+            / P.BALL_M)
+
+
+def bob_mm_per_rev(theta_deg=90.0):
+    """Размах вертикального биения ЦМ за оборот: 2·e, мм.  [выведено]"""
+    return 2.0 * com_offset_stuck_mm(theta_deg)
+
+
+def stuck_contract(theta_deg=90.0):
+    """Что будет, если мотор заклинил с выносом горизонтально."""
+    a = accel_mps2(theta_deg)
+    out = {
+        "theta_deg": theta_deg,
+        "accel": a,
+        "slip_frac": a / slip_ceiling(),
+        "com_mm": com_offset_stuck_mm(theta_deg),
+        "bob_mm": bob_mm_per_rev(theta_deg),
+    }
+    for v in (0.1, 0.3, 1.0):
+        out["turn_radius_%.1f" % v] = v * v / a
     return out
 
 
 # ---------------------------------------------------------------------------
-# Механизм хода: рейка, ремень, винт, готовый актуатор
-
-def pinion_pitch_mm():
-    """Подача рейки за оборот шестерни: π·m·z, мм."""
-    return math.pi * P.MS_PINION_MODULE * P.MS_PINION_TEETH
-
-
-def stroke_kinematics(d_mm=None, t_s=None):
-    """Трапеция: разгон долю t_a, затем равномерный ход.
-
-    Возвращает требуемые v_peak, a_peak, силу, момент на шестерне, пиковую
-    механическую мощность и обороты мотора.  [выведено]
-    """
-    d_mm = max_offset_mm() if d_mm is None else d_mm
-    t_s = P.MS_STROKE_S if t_s is None else t_s
-    t_a = t_s * P.MS_ACC_FRAC
-    v_peak = (d_mm / 1000.0) / (t_s - t_a)
-    a_peak = v_peak / t_a
-    force = P.MS_M_G / 1000.0 * a_peak
-    r_pin = P.MS_PINION_RADIUS_MM / 1000.0
-    torque = force * r_pin / 0.8
-    return {
-        "t_s": t_s,
-        "v_peak": v_peak,
-        "a_peak": a_peak,
-        "force_n": force,
-        "torque_nm": torque,
-        "power_w": force * v_peak,
-        "rpm": v_peak / (pinion_pitch_mm() / 1000.0) * 60.0,
-    }
-
-
-def critical_rpm_screw(d_mm, l_mm):
-    """Первая критическая частота стального вала, об/мин.  [выведено]
-
-    n_cr = 1.1893e8·d/L² (d и L в мм, сталь, шарнирные опоры) — из
-    ω = π²/L²·sqrt(EI/(ρA)) = π²/L²·sqrt(E/16ρ)·d.
-    """
-    return 1.1893e8 * d_mm / (l_mm ** 2)
-
-
-def _time_for_rpm(d_mm, rpm, groove_mm_per_rev):
-    """Время хода d при ограничении оборотами, с (без разгона)."""
-    return (d_mm / groove_mm_per_rev) / (rpm / 60.0)
-
-
-def mechanism_rows(d_mm=None):
-    """Сравнение механизмов хода. Числа — [дано] из паспортов/цен + расчёт.
-
-    Подача на оборот у винта — шаг, у ремня — 20 мм (GT2 10 зубьев), у рейки —
-    π·0.5·12. Готовый актуатор L12-50-100-6 имеет 12 мм/с и в 0.09 с не
-    укладывается.  [дано] масса и цена — оценка декабря 2026.
-    """
-    d = max_offset_mm() if d_mm is None else d_mm
-    kin = stroke_kinematics(d)
-    F, P_mech, t = kin["force_n"], kin["power_w"], P.MS_STROKE_S
-    eff = P.MS_DRIVE_ETA
-    rows = []
-
-    # винт T8, шаг 8 мм, d=8, L=60
-    lead = 8.0
-    r_screw = lead / (2.0 * math.pi)
-    tq_screw = F * (r_screw / 1000.0) / 0.40
-    m_screw = 7850.0 * math.pi * (0.004 ** 2) * 0.060 + 0.003
-    rows.append({
-        "name": "винт T8, шаг 8 мм",
-        "feed_mm_rev": lead,
-        "rpm": kin["v_peak"] / (lead / 1000.0) * 60.0,
-        "torque_mNm": tq_screw * 1000.0,
-        "motor_torque_mNm": 5.0,          # [дано] N20 2000 об/мин, типовой
-        "power_mW": P_mech * 1000.0,
-        "mass_g": m_screw * 1000.0 + P.MS_FIXED_G["мотор N20 6V 1000 об/мин"],
-        "price": 4.0 + 2.0 + P.MS_MOTOR_PRICE,
-        "time_s": max(t, _time_for_rpm(d, 2000.0, lead)),
-        "critical_rpm": critical_rpm_screw(8.0, 60.0),
-        "backlash_um": 80.0,
-        "screw_inertia": 0.5 * m_screw * 0.004 ** 2,
-    })
-
-    # ремень GT2 6 мм, 10 зубьев -> 20 мм/об
-    feed_belt = 20.0
-    r_pul = feed_belt / (2.0 * math.pi)
-    tq_belt = F * (r_pul / 1000.0) / 0.8
-    rows.append({
-        "name": "ремень GT2 6 мм, 10 зубьев",
-        "feed_mm_rev": feed_belt,
-        "rpm": kin["v_peak"] / (feed_belt / 1000.0) * 60.0,
-        "torque_mNm": tq_belt * 1000.0,
-        "motor_torque_mNm": 10.0,
-        "power_mW": P_mech * 1000.0,
-        "mass_g": 3.0 + P.MS_FIXED_G["мотор N20 6V 1000 об/мин"],
-        "price": 3.0 + 6.0 + P.MS_MOTOR_PRICE,
-        "time_s": t,
-        "critical_rpm": None,
-        "backlash_um": 30.0,
-        "screw_inertia": None,
-    })
-
-    # рейка m0.5 z12 -> 18.85 мм/об
-    feed_rack = pinion_pitch_mm()
-    r_pin = P.MS_PINION_RADIUS_MM / 1000.0
-    tq_rack = F * r_pin / 0.8
-    rows.append({
-        "name": "рейка m0.5, z12",
-        "feed_mm_rev": feed_rack,
-        "rpm": kin["rpm"],
-        "torque_mNm": tq_rack * 1000.0,
-        "motor_torque_mNm": 10.0,
-        "power_mW": P_mech * 1000.0,
-        "mass_g": P.MS_FIXED_G["рейка и шестерня m0.5 z12"]
-                  + P.MS_FIXED_G["мотор N20 6V 1000 об/мин"],
-        "price": 4.0 + P.MS_MOTOR_PRICE,
-        "time_s": t,
-        "critical_rpm": None,
-        "backlash_um": 50.0,
-        "screw_inertia": None,
-    })
-
-    # готовый актуатор Actuonix L12-50-100-6: 12 мм/с, 50 мм ход, $70
-    speed_act = 12.0
-    rows.append({
-        "name": "актуатор L12-50-100-6",
-        "feed_mm_rev": None,
-        "rpm": None,
-        "torque_mNm": None,
-        "motor_torque_mNm": None,
-        "power_mW": F * speed_act / 1000.0 * 1000.0,
-        "mass_g": 28.0,
-        "price": 70.0,
-        "time_s": d / speed_act,
-        "critical_rpm": None,
-        "backlash_um": 100.0,
-        "screw_inertia": None,
-    })
-    return rows
-
-
-# ---------------------------------------------------------------------------
-# Ориентация и фаза
-
-def phase_factor(v, t_s=None):
-    """Усреднение вращающейся компоненты оси за ход: sinc(v·t/(2R)).  [выведено]
-
-    Угол поворота шара за плечо хода θ = v·t/R. Среднее cos(θ) по ходу —
-    sin(θ/2)/(θ/2). На 0.1 м/с это 0.996, на 1 м/с — 0.635: ось в плоскости
-    качения за один ход успевает повернуться на 3.15 рад и толчок размазывается.
-    """
-    t_s = P.MS_STROKE_S if t_s is None else t_s
-    x = v * t_s / (2.0 * outer_r())
-    return 1.0 if abs(x) < 1e-12 else math.sin(x) / x
-
-
-def axis_factor_single():
-    """Средняя поперечная компонента одной случайной оси: E|u_y| = 0.5.  [выведено]"""
-    return 0.5
-
-
-def axis_factor_two():
-    """Средняя поперечная компонента пары ортогональных осей: E[sinα] = π/4."""
-    return math.pi / 4.0
-
-
-def stroke_impulse(ms_g=None, d_mm=None, t_s=None, axis_factor=1.0, n=400):
-    """Поперечный импульс за полный ход (туда и обратно), м/с.  [выведено]
-
-    Численно: на каждом шаге a = m_s·g·d·R/(I(d)+M·R²). Для оси, совпадающей
-    с осью качения (поперечная), фаза не входит; axis_factor — доля от неё.
-    """
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    d_mm = max_offset_mm(ms_g) if d_mm is None else d_mm
-    t_s = P.MS_STROKE_S if t_s is None else t_s
-    dt = t_s / n
-    total = 0.0
-    for leg in (0, 1):
-        for i in range(n):
-            f = (i + 0.5) / n
-            d = d_mm * f if leg == 0 else d_mm * (1.0 - f)
-            total += accel_mps2(ms_g, d, "perp") * dt
-    return total * axis_factor
-
-
-def correction_mm_per_m(v, ms_g=None, axis_factor=1.0):
-    """Поправка в мм на метр пути при полном ходе, мм/м.  [выведено]
-
-    Δv_попер / v: за оставшийся метр шар пройдёт его за 1/v и уедет вбок на
-    Δv·(1/v). На 0.1 м/с это формальная величина: шар при замедлении сукна
-    0.15 м/с² останавливается уже через 33 мм пути.
-    """
-    if v <= 0.0:
-        raise ValueError("скорость должна быть положительной")
-    return stroke_impulse(ms_g, axis_factor=axis_factor) / v * 1000.0
-
+# Фаза
 
 def gyro_phase_error(v):
-    """Ошибка фазы, рад: дрейф гироскопа + дрожание тайминга.  [выведено]
-
-    Δθ = bias·t_возраст + (v/R)·t_jitter. При 0.5°/с и 0.5 мс это 0.6° на
-    0.1 м/с и 1.5° на 1 м/с.
-    """
+    """Ошибка фазы, рад: дрейф гироскопа плюс дрожание тайминга.  [выведено]"""
     bias = math.radians(P.MS_GYRO_BIAS_DPS) * P.MS_GYRO_AGE_S
     return bias + (v / outer_r()) * P.MS_TIMING_JITTER_S
 
 
-def phase_cost_mm_per_m(v, correction_mm=None):
-    """Сколько теряется из-за ошибки фазы, мм/м.  [выведено]
+def encoder_phase_error_deg():
+    """Ошибка положения выноса по энкодеру AS5600, °.  [дано]"""
+    return P.MS_ENCODER_RES_DEG
 
-    correction_mm — планируемая правка, мм/м (по умолчанию полный ход);
-    ошибка направления ≈ correction·sin(Δθ).
-    """
+
+def phase_cost_mm_per_m(v, correction_mm=None):
+    """Сколько теряется из-за ошибки фазы, мм/м.  [выведено]"""
     corr = correction_mm_per_m(v) if correction_mm is None else correction_mm
     return corr * math.sin(gyro_phase_error(v))
 
@@ -457,127 +659,9 @@ def revolution_path_m():
     return 2.0 * math.pi * outer_r()
 
 
-# ---------------------------------------------------------------------------
-# Контракт битка: остаточный дисбаланс
-
-def _accel_residual(d_mm):
-    return accel_mps2(P.MS_M_G, d_mm, "perp")
-
-
-def residual_limit_d_mm():
-    """Максимальный остаточный вынос, при котором разгон ≤ 1% μ·g.  [выведено]"""
-    limit = P.MS_RESID_ACCEL_FRAC * slip_ceiling()
-    lo, hi = 0.0, P.MS_D_CLAIM_MM
-    if _accel_residual(hi) <= limit:
-        return hi
-    for _ in range(80):
-        mid = (lo + hi) / 2.0
-        if _accel_residual(mid) < limit:
-            lo = mid
-        else:
-            hi = mid
-    return lo
-
-
-def com_offset_mm(d_mm, ms_g=None):
-    """Смещение центра масс сборки от центра шара, мм.  [выведено]"""
-    ms_g = P.MS_M_G if ms_g is None else ms_g
-    return d_mm * ms_g / P.BALL_M
-
-
-def bob_mm_per_rev(d_mm, ms_g=None):
-    """Размах вертикального биения ЦМ за оборот: 2·e, мм.  [выведено]"""
-    return 2.0 * com_offset_mm(d_mm, ms_g)
-
-
-def stuck_contract(d_mm=None):
-    """Что будет, если груз застрял на d: разгон, доля μ·g, биение, радиус."""
-    d = max_offset_mm() if d_mm is None else d_mm
-    a = _accel_residual(d)
-    out = {
-        "d_mm": d,
-        "accel": a,
-        "slip_frac": a / slip_ceiling(),
-        "com_mm": com_offset_mm(d),
-        "bob_mm": bob_mm_per_rev(d),
-    }
-    for v in (0.1, 0.3, 1.0):
-        out[f"turn_radius_{v}"] = v * v / a
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Энергия и батарея
-
-def _kinematics_energy():
-    kin = stroke_kinematics()
-    d = max_offset_mm() / 1000.0
-    force = kin["force_n"]
-    friction = P.MS_FRICTION_FRAC * force * d
-    ke = 0.5 * (P.MS_M_G / 1000.0) * kin["v_peak"] ** 2
-    mech_leg = friction + ke
-    mech_cycle = 2.0 * mech_leg
-    return {
-        "friction_j": friction,
-        "ke_j": ke,
-        "mech_leg_j": mech_leg,
-        "mech_cycle_j": mech_cycle,
-        "elec_cycle_j": mech_cycle / P.MS_DRIVE_ETA,
-    }
-
-
-def gravity_work_max_j():
-    """Подъём груза на полный вынос при вертикальной оси хода: m_s·g·d."""
-    return P.MS_M_G / 1000.0 * P.G * max_offset_mm() / 1000.0
-
-
-def energy_per_correction_j():
-    """Электрика полного хода туда-обратно + половина подъёма / КПД.  [выведено]"""
-    e = _kinematics_energy()
-    return e["elec_cycle_j"] + 0.5 * gravity_work_max_j() / P.MS_DRIVE_ETA
-
-
-def return_time_s():
-    """Время возврата груза в центр: то же плечо хода, что и уход."""
-    return P.MS_STROKE_S
-
-
-def return_energy_j():
-    """Энергия обратного плеча с половиной подъёма.  [выведено]"""
-    e = _kinematics_energy()
-    return e["mech_leg_j"] / P.MS_DRIVE_ETA + 0.5 * gravity_work_max_j() / P.MS_DRIVE_ETA
-
-
-def battery_j():
-    """Энергия 1S 100 мА·ч, Дж.  [дано]"""
-    return P.MS_BATT_V * P.MS_BATT_AH * 3600.0
-
-
-def corrections_per_charge():
-    return battery_j() / energy_per_correction_j()
-
-
-def standby_hours():
-    return battery_j() / (P.MS_STANDBY_MW / 1000.0) / 3600.0
-
-
-def holding_torque_nm():
-    """Момент удержания груза на рейке при вертикальной оси: m_s·g·r_шестр."""
-    return P.MS_M_G / 1000.0 * P.G * P.MS_PINION_RADIUS_MM / 1000.0
-
-
-def holding_current_a():
-    """Ток удержания: доля stall-тока по доле stall-момента.  [выведено]"""
-    return holding_torque_nm() / P.MS_STALL_TORQUE * P.MS_STALL_CURRENT
-
-
-def holding_power_w():
-    return holding_current_a() * P.MS_BATT_V
-
-
-def holding_energy_j(t_s=None):
-    t_s = P.MS_STROKE_S if t_s is None else t_s
-    return holding_power_w() * t_s
+def rotation_time_s(v):
+    """Время одного оборота рамы на скорости v, с.  [выведено]"""
+    return revolution_path_m() / v
 
 
 # ---------------------------------------------------------------------------
@@ -585,29 +669,36 @@ def holding_energy_j(t_s=None):
 
 def summary():
     """Ключевые числа одной таблицей: (что, значение).  [выведено]"""
-    r_m, h_m, dmax = moving_geometry()
-    kin = stroke_kinematics()
-    return [
+    t_flip, w_max, _ = flip_kinematics(P.MS_BATT_V)
+    rows = [
         ("масса / диаметр", f"{P.BALL_M:.0f} г / {P.BALL_D:.2f} мм"),
-        ("оболочка", f"Al {P.MS_WALL_MM:.1f} мм, {shell_mass()*1000:.1f} г"),
-        ("I/(m·r²) в покое", f"{inertia_ratio(axis='iso'):.3f}"),
-        ("I/(m·r²) при d_max", f"{inertia_ratio(d_mm=dmax, axis='perp'):.3f}"),
-        ("ход груза d_max", f"{dmax:.1f} мм (заявлено {P.MS_D_CLAIM_MM:.0f})"),
-        ("момент при d_max", f"{torque_nm()*1000:.2f} мН·м"),
-        ("разгон при d_max", f"{accel_mps2():.2f} м/с² ({slip_fraction()*100:.0f}% μ·g)"),
-        ("потолок сцепления", f"{slip_ceiling():.2f} м/с²"),
-        ("время хода", f"{kin['t_s']*1000:.0f} мс, {kin['rpm']:.0f} об/мин"),
-        ("импульс полного хода", f"{stroke_impulse()*1000:.0f} мм/с"),
-        ("правка на 1 м/с", f"{correction_mm_per_m(1.0):.0f} мм/м (ось поперёк)"),
-        ("одна ось, среднее", f"{correction_mm_per_m(1.0, axis_factor=axis_factor_single()):.0f} мм/м"),
-        ("две оси, среднее", f"{correction_mm_per_m(1.0, axis_factor=axis_factor_two()):.0f} мм/м"),
-        ("ошибка фазы на 1 м/с", f"{math.degrees(gyro_phase_error(1.0)):.1f}°"),
+        ("оболочка", f"Al {P.MS_WALL_MM:.1f} мм, {shell_mass_g():.1f} г"),
+        ("груз", f"сектор {P.MS_LOAD_R1_MM:.0f}..{P.MS_LOAD_R2_MM:.1f} мм, "
+                 f"{P.MS_LOAD_ANGLE_DEG:.1f}°, {load_mass_g():.1f} г"),
+        ("вынос ЦМ груза", f"{max_offset_mm():.2f} мм"),
+        ("момент максимум", f"{torque_nm()*1000:.2f} мН·м"),
+        ("разгон максимум", f"{accel_mps2():.3f} м/с² ({slip_fraction()*100:.0f}% μ·g)"),
+        ("направление тяги", "любой азимут, любой знак"),
+        ("I/(m·r²)", f"{inertia_ratio('iso'):.3f}"),
+        ("переворот 180°", f"{t_flip*1000:.0f} мс, ω_max {w_max:.0f} рад/с"),
+        ("обороты", f"{motor_rpm(P.MS_BATT_V):.0f} холостых, нужно "
+                    f"{required_rpm():.0f}"),
+        ("продольная тяга до", f"{hold_limit_mps():.2f} м/с"),
         ("энергия правки", f"{energy_per_correction_j()*1000:.0f} мДж"),
-        ("правок на заряд", f"{corrections_per_charge():.0f}"),
-        ("остаточный вынос", f"{residual_limit_d_mm():.2f} мм"),
+        ("правок на заряд", f"{corrections_per_charge():.0f} (мотор)"),
+        ("ожидание", f"{standby_hours():.1f} ч, игра {play_hours(1.0):.1f} ч"),
+        ("неувязка масс", f"{closure_error():+.2f} г"),
+        ("балласт", f"{ballast_g():.1f} г (вход)"),
+        ("несбалансированный момент", f"{unbalance_gmm():.1f} г·мм -> e "
+                                     f"{unbalance_gmm()/P.BALL_M:.2f} мм"),
+        ("e после подгонки", f"{com_offset_mm():.3f} мм"),
+        ("маятник груза", f"{pendulum_omega_rad_s():.0f} рад/с, висит до "
+                          f"{hang_free_speed_mps():.2f} м/с"),
+        ("v_min", f"{v_min_mps():.3f} м/с"),
     ]
+    return rows
 
 
 if __name__ == "__main__":
     for k, v in summary():
-        print(f"{k:28s} {v}")
+        print(f"{k:26s} {v}")

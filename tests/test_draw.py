@@ -86,8 +86,8 @@ class MassChartsTest(unittest.TestCase):
         self.assertIn('viewBox="0 0 297.0 210.0"', self.svg)
 
     def test_four_plots(self):
-        for n in ("1. РАЗГОН ОТ ВЫНОСА", "2. ПОПРАВКА ПОЛНЫМ ХОДОМ",
-                  "3. ВРЕМЯ ХОДА", "4. ФАЗА ОСИ"):
+        for n in ("1. ТЯГА ОТ ОРИЕНТАЦИИ", "2. ПЕРЕВОРОТ 180°",
+                  "3. ДЕРЖАТЬ ВЫНОС ГОРИЗОНТАЛЬНО", "4. v_min ОТ ОСТАТОЧНОГО ВЫНОСА"):
             self.assertIn(n, self.svg)
 
     def test_curves_are_dense(self):
@@ -98,7 +98,36 @@ class MassChartsTest(unittest.TestCase):
     def test_geometry_claim_is_visible(self):
         from apool import mass
         self.assertIn(f"{mass.max_offset_mm():.1f} мм", self.svg)
-        self.assertIn("25 мм НЕ ВЛЕЗАЮТ", self.svg)
+        self.assertIn(f"{mass.load_envelope_mm():.2f} мм", self.svg)
+
+    def test_nothing_is_drawn_off_the_sheet(self):
+        """Линия за пределами A4 — та же ошибка, что перевёрнутая ось.
+
+        Ловится на `y = -24` от потолка μ·g, который не влезал в диапазон
+        панели: cairosvg такой SVG обрежет молча, и на листе не будет ни
+        потолка, ни ошибки.
+        """
+        import re
+        for d in re.findall(r'<path d="M ([^"]+)"', self.svg):
+            for pair in d.split("L"):
+                x, y = (float(v) for v in pair.split()[:2])
+                self.assertTrue(0.0 <= x <= 297.0, f"x={x} за листом")
+                self.assertTrue(0.0 <= y <= 210.0, f"y={y} за листом")
+        for line in re.findall(r"<line [^>]+>", self.svg):
+            for attr, limit in (("x1", 297.0), ("x2", 297.0),
+                                ("y1", 210.0), ("y2", 210.0)):
+                m = re.search(rf'{attr}="([-\d.]+)"', line)
+                self.assertIsNotNone(m, f"нет {attr} в {line}")
+                v = float(m.group(1))
+                self.assertTrue(0.0 <= v <= limit, f"{attr}={v} за листом: {line}")
+
+    def test_numbers_on_sheet_match_model(self):
+        from apool import mass
+        self.assertIn(f"{mass.torque_nm()*1000:.2f} мН·м", self.svg)
+        self.assertIn(f"{mass.accel_mps2():.2f} м/с²", self.svg)
+        self.assertIn(f"{mass.flip_time_s()*1000:.0f} мс", self.svg)
+        self.assertIn(f"{mass.hold_current_a(1.0)*1000:.0f} мА", self.svg)
+        self.assertIn(f"{mass.v_min_mps():.3f}", self.svg)
 
     def test_deterministic(self):
         from apool import sheet4
