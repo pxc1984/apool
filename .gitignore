@@ -16,3 +16,6 @@ __pycache__/
 # sim/target/ остаётся на случай сборки из каталога старой версии cargo.
 sim/target/
 /target/
+
+# CAD virtualenv — OCP около 1.3 ГБ; экспорт cad/ осознанно коммитится.
+.cad-venv/

@@ -11,6 +11,8 @@
 #   make lock       пересобрать лок-файлы (uv.lock + requirements.txt), нужен uv
 #   make sim        прогон физической симуляции (rapier3d, Rust) — отдельно, не в all
 #   make sim-test   тесты симуляции
+#   make cad        3D-модель как код: STEP/STL/PNG в cad/ (нужен OCP, отдельный venv)
+#   make cad-clean  удалить CAD-venv и временные рабочие каталоги; экспорт в git сохраняется
 #   make clean      убрать сборку и venv
 #
 # Артефакты в fig/ коммитятся: чертёж — часть проекта, а не мусор сборки.
@@ -45,7 +47,11 @@ REPORT  := build/report.txt
 MODULES := $(wildcard $(SRC)/apool/*.py)
 TESTS   := $(wildcard tests/*.py)
 
-.PHONY: all venv deps lock report fig pdf test verify verify-svg verify-pdf clean distclean help doc sim sim-test
+CAD_VENV := .cad-venv
+CAD_PY   := $(CAD_VENV)/bin/python
+CAD_PIP  := $(CAD_VENV)/bin/pip
+
+.PHONY: all venv deps lock report fig pdf test verify verify-svg verify-pdf clean distclean help doc sim sim-test cad cad-clean
 
 all: report test fig pdf
 
@@ -158,6 +164,17 @@ sim:
 sim-test:
 	cd sim && CARGO_BUILD_JOBS=4 $(CARGO) test --release
 
+cad-clean:
+	rm -rf $(CAD_VENV)
+
+cad: $(CAD_PY)
+	PYTHONPATH=$(SRC) $(CAD_PY) -m apool.cad --out cad --spec pyr68
+
+$(CAD_PY): cad-requirements.txt
+	$(PYTHON) -m venv $(CAD_VENV)
+	$(CAD_PIP) -q install --disable-pip-version-check --no-cache-dir -r cad-requirements.txt
+	@touch $(CAD_PY)
+
 # --- документация --------------------------------------------------------------
 # Записка — markdown, читается на GitHub как есть. PDF только если есть pandoc:
 # лёгкие зависимости важнее, чем ещё один рендерер в requirements.
@@ -175,7 +192,7 @@ clean:
 	rm -rf sim/target target
 
 distclean: clean
-	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)
+	rm -rf $(VENV) $(CAD_VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)
 
 help:
 	@grep -E '^#   make' -A0 Makefile | sed 's/^#   //'

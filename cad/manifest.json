@@ -1,0 +1,80 @@
+{
+ "date": "2026-12-26",
+ "files": {
+  "apool-pyr68-section.png": {
+   "bytes": 162620,
+   "sha256": "477bc01684c56b9964ec4e836c32a6386ae8eabee6476f35d636429af54a4593"
+  },
+  "apool-pyr68-section.svg": {
+   "bytes": 262800,
+   "sha256": "d7f006405566ced2a50d4eb705aa0ec20428baf71b2f92de079ea520f636da85"
+  },
+  "apool-pyr68.png": {
+   "bytes": 323564,
+   "sha256": "16ce5799a3cf6d647377cfa4c1b7377574e562a6bd595dcbe7142948c1b73408"
+  },
+  "apool-pyr68.step": {
+   "bytes": 136189,
+   "sha256": "29190a5c3fa2441e35b1775c12ce6bbee0030d924bf5be8a96901bba0fbb22ec"
+  },
+  "apool-pyr68.stl": {
+   "bytes": 95584,
+   "sha256": "bff4ab65984a0f5404a327091fb54a1f8f7930d88eedc5f97ff38420e721ebf7"
+  },
+  "apool-pyr68.svg": {
+   "bytes": 479386,
+   "sha256": "952ae9072b69016e99a3c1011e81c293498dd07ea6a3634271892b511b1372b1"
+  },
+  "model.json": {
+   "bytes": 6357,
+   "sha256": "b3f34e39c5e600b1cce9de53e405a663fc8b9c260a6f3f388a115a8c08351133"
+  },
+  "step/ballast-ring.step": {
+   "bytes": 9541,
+   "sha256": "37fa429d697ecfc8fce39ab051d879af6b3037730c8d5407df4b00db68bc9822"
+  },
+  "step/battery.step": {
+   "bytes": 15555,
+   "sha256": "0a255d308e8a07aaaa277c1cf0a9e2cc199fc296cb3503564bd211687e1d0b99"
+  },
+  "step/carrier.step": {
+   "bytes": 16736,
+   "sha256": "5ec058f9844fc0ee81998fd4e85d24da597bec4c0989c0823c010c46209384b2"
+  },
+  "step/encoder.step": {
+   "bytes": 15530,
+   "sha256": "9fb73e5610bcc3fee29f5640bfc355950422714c060ebca9fa35e6180b62ec05"
+  },
+  "step/load-sector.step": {
+   "bytes": 17237,
+   "sha256": "3e32d1d33c26b700eb831961dfbb979658c3c8885bdafd339f6dab826f62f5ed"
+  },
+  "step/motor.step": {
+   "bytes": 15445,
+   "sha256": "3e9c1b5840dce70fc5eca8a5c3e0cf5a06b4cf32df259c715e9d9322f9486ce4"
+  },
+  "step/pcb.step": {
+   "bytes": 15493,
+   "sha256": "9ec395fefe1881d15cabc423762f5f1a0f36d7b5be394f23898d3e1e29fb840c"
+  },
+  "step/shaft.step": {
+   "bytes": 9391,
+   "sha256": "2b2b0d8cf29b60498355d7da5a62f5675977e1986332376d7ef12e30b496e37d"
+  },
+  "step/shell-1-phen.step": {
+   "bytes": 2604,
+   "sha256": "29da111c7ba2683b9fe73b84d483cdb5938fe88e3cb5398e24791b669325b8c9"
+  },
+  "step/shell-2-al.step": {
+   "bytes": 2597,
+   "sha256": "e61aee7265d43380d32542922a185253cf96c94b5f8c9d98600deb4820a708db"
+  },
+  "step/wiring.step": {
+   "bytes": 9483,
+   "sha256": "e51e72b39ba04209930db550aa59c500f536cd534750f80529cd7074a32b5d46"
+  }
+ },
+ "model": "apool-pyr68",
+ "rev": "r3",
+ "step_header_time": "2026-12-26T00:00:00"
+}

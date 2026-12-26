@@ -62,6 +62,23 @@ def ball_d_mm(spec=None):
 _RHO = {"Al": P.AL_RHO, "PHEN": P.PHEN_RHO}
 
 
+def material_rho(mat):
+    """Плотность материала слоя, кг/м3 — единственный источник для 3D-модели."""
+    return _RHO[mat]
+
+
+def layer_masses_g(spec=None):
+    """Массы слоёв оболочки по порядку, г.  [выведено] из объёма и плотности."""
+    s = _spec(spec)
+    ro = s.D_mm / 2.0
+    out = []
+    for mat, t in s.layers:
+        ri = ro - t
+        out.append(_RHO[mat] * 4.0 / 3.0 * math.pi * (ro ** 3 - ri ** 3) * 1e-9 * 1000.0)
+        ro = ri
+    return tuple(out)
+
+
 def outer_r(spec=None):
     return _spec(spec).D_mm / 2.0 / 1000.0
 
@@ -81,15 +98,8 @@ def inner_r(spec=None):
 
 
 def shell_mass_g(spec=None):
-    """Масса слоистой оболочки, г.  [выведено] из объёма и плотности слоёв."""
-    s = _spec(spec)
-    ro = s.D_mm / 2.0
-    m = 0.0
-    for mat, t in s.layers:
-        ri = ro - t
-        m += _RHO[mat] * 4.0 / 3.0 * math.pi * (ro ** 3 - ri ** 3) * 1e-9 * 1000.0
-        ro = ri
-    return m
+    """Масса слоистой оболочки, г: сумма слоёв.  [выведено]"""
+    return math.fsum(layer_masses_g(spec))
 
 
 def shell_mass(spec=None):
@@ -817,25 +827,25 @@ def shapes(spec=None):
     # кольцо балласта: свободное экваториальное кольцо r2_груза..R_in,
     # ширина — по 0.25 мм зазора с каждой стороны (это и есть проверяемый зазор)
     ring_w = 0.5 * (inner_r_mm(s) - load_r2_mm(s)) - 0.55
-    vol = ring_g(s) * 1e6 / 11340.0
+    vol = ring_g(s) * 1e6 / P.PB_RHO
     area = math.pi * ((ring_r_mm(s) + ring_w) ** 2 - (ring_r_mm(s) - ring_w) ** 2)
     ring_h = vol / area / 2.0
     out.append(geom.Prism("кольцо Pb", "stator", "z", -ring_h,
                           ring_h, "annulus",
                           r1=ring_r_mm(s) - ring_w, r2=ring_r_mm(s) + ring_w,
-                          fill=1.0, m_g=ring_g(s), rho=11340.0))
+                          fill=1.0, m_g=ring_g(s), rho=P.PB_RHO))
     if trim_g(s) > 0.0:
         # шайбы — узкая дуга на том же поясе, прижатая к кольцу снаружи по оси.
         # Азимут (главное для баланса) в габарит не входит: для ВЛЕЗАНИЯ шайбы
         # важны радиус и толщина, поэтому моделируется полное кольцо той же массы.
-        vol = trim_g(s) * 1e6 / 11340.0
+        vol = trim_g(s) * 1e6 / P.PB_RHO
         area = 4.0 * math.pi * ring_r_mm(s) * ring_w
         z0 = ring_h + 0.6
         h = vol / area
         out.append(geom.Prism("подгоночные шайбы", "stator", "z", z0, z0 + h,
                               "annulus", r1=ring_r_mm(s) - ring_w,
                               r2=ring_r_mm(s) + ring_w,
-                              fill=1.0, m_g=trim_g(s), rho=11340.0))
+                              fill=1.0, m_g=trim_g(s), rho=P.PB_RHO))
     return tuple(out)
 
 
