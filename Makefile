@@ -6,6 +6,8 @@
 #   make fig        чертёж fig/apool-layout.svg и листы графиков (charts, v0)
 #   make pdf        PDF чертежа (A4, вектор) из SVG
 #   make verify     пересобрать с нуля и проверить, что артефакты не разъехались
+#   make sim        прогон физической симуляции (rapier3d, Rust) — отдельно, не в all
+#   make sim-test   тесты симуляции
 #   make clean      убрать сборку и venv
 #
 # Артефакты в fig/ коммитятся: чертёж — часть проекта, а не мусор сборки.
@@ -33,7 +35,7 @@ REPORT  := build/report.txt
 MODULES := $(wildcard $(SRC)/apool/*.py)
 TESTS   := $(wildcard tests/*.py)
 
-.PHONY: all venv report fig pdf test verify clean distclean help doc lean
+.PHONY: all venv report fig pdf test verify clean distclean help doc lean sim sim-test
 
 all: report test fig pdf
 
@@ -87,6 +89,18 @@ verify:
 		echo "verify: артефакты разъехались с исходниками (см. git diff)"; exit 1; \
 	fi
 
+# --- динамика (rapier3d, Rust) ---------------------------------------------------
+# Тяжёлый шаг: отдельная тулчейн-сборка и ~2.5 мин счёта. В all и verify не входит:
+# проверка воспроизводимости python-артефактов не должна требовать Rust и сети.
+# results.md в sim/ коммитится как отчёт конкретного прогона и перегенерируется целиком.
+CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
+
+sim:
+	cd sim && CARGO_BUILD_JOBS=4 $(CARGO) run --release -- all
+
+sim-test:
+	cd sim && CARGO_BUILD_JOBS=4 $(CARGO) test --release
+
 # --- документация --------------------------------------------------------------
 # Записка — markdown, читается на GitHub как есть. PDF только если есть pandoc:
 # лёгкие зависимости важнее, чем ещё один рендерер в requirements.
@@ -108,6 +122,7 @@ lean:
 clean:
 	rm -rf build
 	find $(SRC) tests -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
+	rm -rf sim/target
 
 distclean: clean
 	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)
