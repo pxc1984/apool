@@ -1549,7 +1549,13 @@ const X_ON: f32 = 0.02;
 /// odometer mark for every layout. This is the honest blind dose: a single
 /// number for the whole sweep, not a length chosen per (ψ₀, v).
 fn strat_fixed(v: f32, c: SimCfg, len: f32) -> OneRes {
-    OneRes::of(run_pol(v, c, Pol::Window { x_on: X_ON, len, d: D_MAX }))
+    strat_fixed_a(v, c, len, D_MAX)
+}
+
+/// Same, with the amplitude passed in: the radial carriage can only reach
+/// `STROKE_M` (12.05 mm), the old rail had 24 mm.
+fn strat_fixed_a(v: f32, c: SimCfg, len: f32, amp: f32) -> OneRes {
+    OneRes::of(run_pol(v, c, Pol::Window { x_on: X_ON, len, d: amp }))
 }
 
 /// Closed loop on the measured lateral state (odometer + IMU): the window opens
@@ -1558,6 +1564,10 @@ fn strat_fixed(v: f32, c: SimCfg, len: f32) -> OneRes {
 /// is searched. The prediction uses the ball's own measured lateral speed,
 /// which is exactly the quantity odometry alone does not carry.
 fn strat_closed(v: f32, c: SimCfg) -> OneRes {
+    strat_closed_a(v, c, D_MAX)
+}
+
+fn strat_closed_a(v: f32, c: SimCfg, amp: f32) -> OneRes {
     let mut open = false;
     OneRes::of(pot_run_with_mode(v, c, true, move |x, _az, lat, vlat, vx| {
         if !open && x >= X_ON {
@@ -1570,7 +1580,7 @@ fn strat_closed(v: f32, c: SimCfg) -> OneRes {
             }
         }
         if open {
-            D_MAX
+            amp
         } else {
             0.0
         }
@@ -1678,8 +1688,8 @@ fn fixed_curve_table(curve: &[(f32, Vec<usize>, usize)], n: usize) -> String {
 /// амплитуда дозируется по измеренному δ (δ ∝ d при фиксированном окне):
 /// 4 шага Ньютона дают разрешение ~1 %, которого квантование по 4.2 мс само
 /// по себе не даёт.
-fn eval_full(v: f32, c: SimCfg, len: f32, best: &mut Option<(f32, PotOut)>) -> Option<PotOut> {
-    let r = run_pol(v, c, Pol::Window { x_on: 0.02, len, d: D_MAX });
+fn eval_full(v: f32, c: SimCfg, len: f32, amp: f32, best: &mut Option<(f32, PotOut)>) -> Option<PotOut> {
+    let r = run_pol(v, c, Pol::Window { x_on: 0.02, len, d: amp });
     if let Some(o) = r {
         if best.as_ref().map(|b| o.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
             *best = Some((len, o));
@@ -1689,6 +1699,13 @@ fn eval_full(v: f32, c: SimCfg, len: f32, best: &mut Option<(f32, PotOut)>) -> O
 }
 
 fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
+    strat_ideal_a(v, c, D_MAX)
+}
+
+/// Same oracle with the amplitude as a parameter (the radial stroke). The chosen
+/// window length is left in `win_len` — the report needs it to price what a dose
+/// tuned at 3.7 V does on a sagged battery.
+fn strat_ideal_a(v: f32, c: SimCfg, amp: f32) -> OneRes {
     let target = D_TARGET * 1000.0;
     let mut best: Option<(f32, PotOut)> = None;
     // 1) Длина окна при полной амплитуде: двоичный поиск наименьшей длины, где
@@ -1697,7 +1714,7 @@ fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
     let mut hi = (X_CONTACT - 0.02).min(0.90);
     for _ in 0..12 {
         let mid = 0.5 * (lo + hi);
-        match eval_full(v, c, mid, &mut best) {
+        match eval_full(v, c, mid, amp, &mut best) {
             Some(o) if o.reached && o.delta_eff.abs() >= target => hi = mid,
             Some(_) => lo = mid,
             None => hi = mid,
@@ -1706,7 +1723,7 @@ fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
     let l0 = hi;
     // 2) Амплитуда при этой длине: двоичный поиск d, где δ = 40.8 мм.
     let mut dlo = 0.0002f32;
-    let mut dhi = D_MAX;
+    let mut dhi = amp;
     for _ in 0..8 {
         let dm = 0.5 * (dlo + dhi);
         let Some(o) = run_pol(v, c, Pol::Window { x_on: 0.02, len: l0, d: dm }) else {
@@ -1727,17 +1744,24 @@ fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
     //    что здесь добирается перебором.
     for i in 1..=3 {
         let l = lo + (hi - lo) * (i as f32) / 4.0;
-        eval_full(v, c, l, &mut best);
+        eval_full(v, c, l, amp, &mut best);
     }
     for i in 1..=5 {
-        let dm = (dlo + (dhi - dlo) * (i as f32) / 6.0).clamp(0.0002, D_MAX);
+        let dm = (dlo + (dhi - dlo) * (i as f32) / 6.0).clamp(0.0002, amp);
         if let Some(o) = run_pol(v, c, Pol::Window { x_on: 0.02, len: l0, d: dm }) {
             if best.as_ref().map(|b| o.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
                 best = Some((l0, o));
             }
         }
     }
-    OneRes::of(best.map(|b| b.1))
+    match best {
+        Some((len, o)) => {
+            let mut r = OneRes::of(Some(o));
+            r.win_len = len;
+            r
+        }
+        None => OneRes::default(),
+    }
 }
 
 /// Направление рейки (u_x, u_z) в четырёх точках пути при d = 0 или d = D_MAX;
@@ -2391,7 +2415,450 @@ pub fn oneaxis() -> SweepSummary {
 
 /// Owner-facing summary. Built only from the two sweeps that this run just
 /// computed, so no number here can drift away from `results.md`.
-pub fn verdict(rail: &SweepSummary, hinge: &SweepSummary) {
+// ---------------------------------------------------------------- 7. radial CAD
+
+/// The radial prototype as drawn: carriage 62.844 g, ±12.05 mm, rack + spring.
+/// `v_bus` is the battery state the run is performed at (3.7 V charged, 3.0 V
+/// sagged). Everything else (mass, stroke, force law) is in `radial.rs`.
+fn radial_cfg(psi_deg: f32, v_bus: f32) -> SimCfg {
+    let p = psi_deg.to_radians();
+    SimCfg {
+        restitution: 0.95,
+        joint_axis: Vector::new(p.cos(), 0.0, p.sin()),
+        radial: true,
+        v_bus,
+        ..cfg()
+    }
+}
+
+/// Run a whole ψ₀ × speed grid, one sim per cell, across all cores. Each run
+/// owns its world, so the result is independent of scheduling and bit-identical
+/// to the serial order (the cells are written back by index).
+fn par_map<T: Send, F: Fn(usize) -> T + Sync>(n: usize, f: F) -> Vec<T> {
+    let hw = std::thread::available_parallelism().map(|v| v.get()).unwrap_or(1);
+    let nth = hw.min(n).max(1);
+    if nth <= 1 {
+        return (0..n).map(f).collect();
+    }
+    let f = &f;
+    let mut out = Vec::with_capacity(n);
+    std::thread::scope(|sc| {
+        let mut hs = Vec::new();
+        for c in 0..nth {
+            let lo = n * c / nth;
+            let hi = n * (c + 1) / nth;
+            hs.push(sc.spawn(move || (lo..hi).map(f).collect::<Vec<T>>()));
+        }
+        for h in hs {
+            out.extend(h.join().expect("radial worker panicked"));
+        }
+    });
+    out
+}
+
+fn grid<C, F>(psis: &[f32], speeds: &[f32], mk: C, f: F) -> Vec<Vec<OneRes>>
+where
+    C: Fn(f32) -> SimCfg + Sync,
+    F: Fn(f32, SimCfg) -> OneRes + Sync,
+{
+    let ns = speeds.len();
+    let flat = par_map(psis.len() * ns, |k| f(speeds[k % ns], mk(psis[k / ns])));
+    (0..psis.len())
+        .map(|pi| flat[pi * ns..(pi + 1) * ns].to_vec())
+        .collect()
+}
+
+fn count_any_rad(m: &[Vec<OneRes>]) -> usize {
+    m.iter().filter(|row| row.iter().any(|r| r.potted)).count()
+}
+
+fn count_speed_rad(m: &[Vec<OneRes>], si: usize) -> usize {
+    m.iter().filter(|row| row[si].potted).count()
+}
+
+/// Window length (mm) that pots the most orientations at 3.7 V, from the same
+/// 13-point curve as it14. One number for every ψ₀ and speed.
+fn fixed_dose_rad(psis: &[f32], speeds: &[f32], v_bus: f32, amp: f32) -> (f32, Vec<(f32, Vec<usize>, usize)>) {
+    let mut best = (f32::NAN, 0usize, 0usize);
+    let mut curve = Vec::new();
+    for &lmm in FIXED_LENS_MM.iter() {
+        let len = lmm / 1000.0;
+        let g = grid(psis, speeds, |p| radial_cfg(p, v_bus), |v, c| {
+            strat_fixed_a(v, c, len, amp)
+        });
+        let per: Vec<usize> = (0..speeds.len()).map(|si| count_speed_rad(&g, si)).collect();
+        let any = count_any_rad(&g);
+        let total: usize = per.iter().sum();
+        curve.push((lmm, per, any));
+        let better = best.0.is_nan()
+            || any > best.1
+            || (any == best.1 && total > best.2);
+        if better {
+            best = (lmm, any, total);
+        }
+    }
+    (best.0, curve)
+}
+
+/// Measured stroke time of the engine's own drive, ms: command full stroke from
+/// the centre and time the carriage to 99 % of `STROKE_M`. The ball is free, so
+/// this includes the reaction — it is not the 1-DOF test number.
+fn measured_stroke_ms(v_bus: f32, dt: f32) -> f32 {
+    let mut s = Sim::new(
+        0.0,
+        0.0,
+        SimCfg { radial: true, v_bus, dt, ..cfg() },
+    );
+    s.set_cmd(crate::radial::STROKE_M);
+    for _ in 0..(0.4 / dt) as usize {
+        s.step();
+        if s.state().off >= 0.99 * crate::radial::STROKE_M {
+            return s.t * 1000.0;
+        }
+    }
+    f32::NAN
+}
+
+/// Measured spring-return time, ms: from full stroke, motor off, until the
+/// carriage is within 0.5 mm of the centre (dry friction plus the detent can
+/// stop it a shade short of zero; the parked offset is reported separately).
+fn measured_return_ms(dt: f32) -> f32 {
+    let mut s = Sim::new(
+        0.0,
+        0.0,
+        SimCfg { radial: true, v_bus: crate::radial::V_NOM, dt, ..cfg() },
+    );
+    s.set_cmd(crate::radial::STROKE_M);
+    while s.t < 0.30 && s.state().off < 0.99 * crate::radial::STROKE_M {
+        s.step();
+    }
+    let t0 = s.t;
+    s.set_cmd(0.0);
+    for _ in 0..(0.4 / dt) as usize {
+        s.step();
+        if s.state().off.abs() < 5.0e-4 {
+            return (s.t - t0) * 1000.0;
+        }
+    }
+    f32::NAN
+}
+
+/// Where the carriage ends up after a spring return, mm from centre.
+fn parked_off_mm(dt: f32) -> f32 {
+    let mut s = Sim::new(
+        0.0,
+        0.0,
+        SimCfg { radial: true, v_bus: crate::radial::V_NOM, dt, ..cfg() },
+    );
+    s.set_cmd(crate::radial::STROKE_M);
+    for _ in 0..(0.35 / dt) as usize {
+        s.step();
+    }
+    s.set_cmd(0.0);
+    for _ in 0..(0.35 / dt) as usize {
+        s.step();
+    }
+    s.state().off * 1000.0
+}
+
+#[derive(Clone)]
+pub struct RadialRow {
+    pub label: &'static str,
+    pub nom: usize,
+    pub sag: usize,
+    pub oracle: bool,
+}
+
+pub struct RadialSummary {
+    pub n: usize,
+    pub rows: Vec<RadialRow>,
+    pub fixed_len_mm: f32,
+    pub fixed_nom: usize,
+    pub fixed_sag: usize,
+    pub stroke_nom_ms: f32,
+    pub stroke_sag_ms: f32,
+    pub stroke_max_ms: f32,
+}
+
+pub fn radial() -> RadialSummary {
+    let psis: Vec<f32> = (0..((360.0 / PSI_STEP) as usize))
+        .map(|i| i as f32 * PSI_STEP)
+        .collect();
+    let speeds = ONE_SPEEDS;
+    let n = psis.len();
+    let amp = crate::radial::STROKE_M;
+    let v_nom = crate::radial::V_NOM;
+    let v_sag = crate::radial::V_SAG;
+
+    // The engine's own drive, timed at both battery states (the model numbers in
+    // radial_params.rs are the 1-DOF reference; these are the rolling shell's).
+    let st_nom = measured_stroke_ms(v_nom, 1.0 / 240.0);
+    let st_sag = measured_stroke_ms(v_sag, 1.0 / 240.0);
+    let st_max = measured_stroke_ms(4.2, 1.0 / 240.0);
+    let rt = measured_return_ms(1.0 / 240.0);
+    let park = parked_off_mm(1.0 / 240.0);
+
+    eprintln!("radial: blanket policies, {n}x{}", speeds.len());
+    let blind_n = grid(&psis, &speeds, |p| radial_cfg(p, v_nom), |v, c| {
+        OneRes::of(run_pol(v, c, Pol::Hold { d: amp }))
+    });
+    let closed_n = grid(&psis, &speeds, |p| radial_cfg(p, v_nom), |v, c| {
+        strat_closed_a(v, c, amp)
+    });
+    let blind_s = grid(&psis, &speeds, |p| radial_cfg(p, v_sag), |v, c| {
+        OneRes::of(run_pol(v, c, Pol::Hold { d: amp }))
+    });
+    let closed_s = grid(&psis, &speeds, |p| radial_cfg(p, v_sag), |v, c| {
+        strat_closed_a(v, c, amp)
+    });
+
+    eprintln!("radial: one fixed dose, {} lengths x {n}x{}", FIXED_LENS_MM.len(), speeds.len());
+    let (fixed_len_mm, fx_curve) = fixed_dose_rad(&psis, &speeds, v_nom, amp);
+    let fixed_n = grid(&psis, &speeds, |p| radial_cfg(p, v_nom), |v, c| {
+        strat_fixed_a(v, c, fixed_len_mm / 1000.0, amp)
+    });
+    let fixed_s = grid(&psis, &speeds, |p| radial_cfg(p, v_sag), |v, c| {
+        strat_fixed_a(v, c, fixed_len_mm / 1000.0, amp)
+    });
+
+    eprintln!("radial: oracle (length + amplitude), {n}x{} x2", speeds.len());
+    let oracle_n = grid(&psis, &speeds, |p| radial_cfg(p, v_nom), |v, c| {
+        strat_ideal_a(v, c, amp)
+    });
+    let oracle_s = grid(&psis, &speeds, |p| radial_cfg(p, v_sag), |v, c| {
+        strat_ideal_a(v, c, amp)
+    });
+    // The oracle's nominal lengths, replayed on a sagged battery: what a dose
+    // tuned on 61.5 ms does when the stroke takes 86.7 ms.
+    let mut tuned_s = vec![vec![OneRes::default(); speeds.len()]; n];
+    for pi in 0..n {
+        for si in 0..speeds.len() {
+            let l = oracle_n[pi][si].win_len;
+            if l.is_finite() {
+                tuned_s[pi][si] = strat_fixed_a(
+                    speeds[si],
+                    radial_cfg(psis[pi], v_sag),
+                    l,
+                    amp,
+                );
+            }
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut push = |label: &'static str, nom: &[Vec<OneRes>], sag: &[Vec<OneRes>], oracle: bool| {
+        rows.push(RadialRow {
+            label,
+            nom: count_any_rad(nom),
+            sag: count_any_rad(sag),
+            oracle,
+        });
+    };
+    push("слепая, максимум сразу (12.05 мм)", &blind_n, &blind_s, false);
+    push("одна фикс. доза, длина по 3.7 В", &fixed_n, &fixed_s, false);
+    push("замкнутый контур по сносу (правило it14)", &closed_n, &closed_s, false);
+    push("оракул, перенастроен на каждом напряжении", &oracle_n, &oracle_s, true);
+    push("оракул, длина/амплитуда от 3.7 В", &oracle_n, &tuned_s, true);
+
+    let frac = |a: usize| format!("{a}/{n} ({:.0} %)", 100.0 * a as f32 / n as f32);
+    let r_blind = rows[0].clone();
+    let r_fixed = rows[1].clone();
+    let r_closed = rows[2].clone();
+    let r_oracle = rows[3].clone();
+    let r_tuned = rows[4].clone();
+    let d = |x: &RadialRow| x.sag as i32 - x.nom as i32;
+
+    let mut out = String::new();
+    out.push_str("## 7. `radial` — CAD-модель радиального прототипа, реальный привод\n\n");
+    out.push_str(
+        "Артикул `pyr68_radial` как нарисован (итерации 12–15). Числа не вписаны в Rust: \
+         `sim/tools/emit_radial_params.py` читает `params.ARTICLES['pyr68_radial']`, `mass.py` и \
+         `radial.py` и генерирует `sim/src/radial_params.rs`; тест `radial_params_match_model` \
+         запускает генератор с `--check` и падает, если файл отстал от модели. Старая ветка \
+         `oneaxis` (каретка 60 г, ход 24 мм, сервопривод) осталась ниже как историческая \
+         идеализация и помечена там же.\n\n",
+    );
+    out.push_str(&table(
+        &["величина", "значение", "откуда"],
+        &vec![
+            vec!["ползун".into(), format!("{:.3} г", crate::radial::LOAD_KG * 1000.0), "mass.load_mass_g (сталь Ø22×21.78, канал Ø4)".into()],
+            vec!["движущаяся масса привода".into(), format!("{:.3} г", crate::radial::MOVING_KG * 1000.0), "radial.moving_mass_kg (груз + рейка + магнит + J/r²)".into()],
+            vec!["ход, полуход".into(), format!("±{:.2} мм", amp * 1000.0), "params.stroke_mm".into()],
+            vec!["e в парковке".into(), format!("{:.3} мм", crate::radial::E_PARK_MM), "mass.com_offset_mm".into()],
+            vec!["e на полном ходе".into(), format!("{:.3} мм", crate::radial::E_FULL_MM), "mass.com_offset_with_load_mm".into()],
+            vec!["момент / a на полном ходе".into(), format!("{:.2} мН·м / {:.3} м/с²", crate::radial::TORQUE_FULL_NM * 1000.0, crate::radial::ACCEL_FULL_MPS2), "mass.torque_nm, mass.accel_axis_mps2".into()],
+            vec!["рейка m0.5 z18: ход 3.7 В".into(), format!("{:.1} мс", crate::radial::T_STROKE_NOM_MS), "radial.stroke_time_s".into()],
+            vec!["то же, 4.2 В".into(), format!("{:.1} мс", crate::radial::T_STROKE_MAX_MS), "radial.stroke_time_s(4.2)".into()],
+            vec!["то же, 3.0 В (просадка)".into(), format!("{:.1} мс", crate::radial::T_STROKE_SAG_MS), "radial.stroke_time_s(3.0)".into()],
+            vec!["возврат пружиной, ток 0".into(), format!("{:.1} мс", crate::radial::T_RETURN_MS), "radial.return_time_s".into()],
+            vec!["цикл 3.7 В / 3.0 В".into(), format!("{:.1} / {:.1} мс", crate::radial::CYCLE_MS, crate::radial::T_STROKE_SAG_MS + crate::radial::T_RETURN_MS), "radial.cycle_time_ms".into()],
+            vec!["мёртвая зона / покрытие".into(), format!("±{:.2}° / {:.1} %", crate::radial::DEAD_ZONE_DEG, crate::radial::COVERAGE * 100.0), "mass.radial_dead_zone_deg".into()],
+            vec!["**замер движка, ход 3.7 В**".into(), format!("{:.1} мс", st_nom), "этот прогон (до 99 % хода)".into()],
+            vec!["**замер движка, ход 4.2 В**".into(), format!("{:.1} мс", st_max), "этот прогон".into()],
+            vec!["**замер движка, ход 3.0 В**".into(), format!("{:.1} мс", st_sag), "этот прогон".into()],
+            vec!["**замер движка, возврат**".into(), format!("{:.1} мс", rt), "этот прогон (до 0.5 мм от центра)".into()],
+            vec!["**парковка после возврата**".into(), format!("{:+.2} мм, e = {:.2} мм", park, crate::radial::com_offset_mm(park / 1000.0)), "этот прогон".into()],
+        ],
+    ));
+    out.push_str(&format!(
+        "\nПривод — не сервопривод по скорости: сила ограничена момент-скоростной линией N20 \
+         (`F = τ(V, v/r)/r·η`, стойло {:.2} Н при 3.7 В), пружина {:.3} Н/мм тянет в центр, детент \
+         {:.1} Н у центра спадает на 0.6 мм, сухое трение {:.3} Н, упор — предел сустава ±{:.2} мм. \
+         Уравнение движения то же, что в `radial.py`, и тело каретки — движущаяся масса модели \
+         66.951 г (груз + рейка + магнит + приведённая инерция пиниона): время хода \
+         воспроизводится, а не подгоняется. Замер до 99 % хода: {:.1} мс при 3.7 В (модель {:.1}, \
+         {:+.1}), {:.1} мс при 3.0 В (модель {:.1}), {:.1} мс при 4.2 В (модель {:.1}). Разброс \
+         хода 4.2→3.0 В — {:.1} мс при бюджете 2 мс на повторяемость 1 мм; на шаге 1/240 симулятор \
+         сам разрешает 4.2 мс, поэтому именно 2 мс здесь не доказываются — доказывается, что \
+         разброс на порядок больше.\n\n",
+        crate::radial::F_STALL_N,
+        crate::radial::SPRING_N_PER_MM,
+        crate::radial::DETENT_N,
+        crate::radial::GUIDE_FRIC_N,
+        amp * 1000.0,
+        st_nom,
+        crate::radial::T_STROKE_NOM_MS,
+        st_nom - crate::radial::T_STROKE_NOM_MS,
+        st_sag,
+        crate::radial::T_STROKE_SAG_MS,
+        st_max,
+        crate::radial::T_STROKE_MAX_MS,
+        st_sag - st_max,
+    ));
+    out.push_str(&format!(
+        "Упрощения, с числами: (1) направляющая считается горизонтальной, как в `radial.py`: \
+         составляющая тяжести ВДОЛЬ рейки снята, перпендикулярная оставлена — она и рулит через \
+         смещённый ЦМ. В катящемся шаре рейка проворачивается, и при вертикальной рейке тяжесть \
+         даёт до 0.617 Н вдоль неё (16 % от 3.83 Н доступных, 51 % от пружины) — время хода станет \
+         зависеть от ориентации; это НЕ в этом свипе. (2) детент в движке — настоящая центральная \
+         сила, и это вскрыло то, чего нет в модели: сухое трение {:.3} Н останавливает каретку там, \
+         где пружина даёт столько же, то есть за {:.2} мм до центра, а детент начинает тянуть только \
+         с 0.6 мм. Он НЕ захватывает: парковка {:.2} мм, e = {:.2} мм вместо модельных {:.3}. На \
+         руление в парковке это влияет слабо (0.3° наклона), но «возврат в центр» в \
+         `radial.return_time_s` — идеализация: там x доходит до 0. (3) люфт N20 1–2° = 0.08–0.16 мм \
+         на пинионе, задержка энкодера и индуктивность не моделируются. (4) сверх модели: момент от \
+         смещённого ЦМ не только двигает шар боком, но и РАЗВОРАЧИВАЕТ его (α ≈ 60 рад/с², до \
+         ~3 рад/с за толчок), а `mass.radial_dead_zone_deg` считает ψ₀ неподвижным. В свипе это \
+         учтено движком (ось рейки поворачивается вместе с шаром), но спиновая фрикция шара о \
+         сукно не моделируется, поэтому поворот может быть завышен.\n\n",
+        crate::radial::GUIDE_FRIC_N,
+        crate::radial::GUIDE_FRIC_N / crate::radial::SPRING_N_PER_MM,
+        park.abs(),
+        crate::radial::com_offset_mm(park / 1000.0),
+        crate::radial::E_PARK_MM,
+    ));
+
+    let mut rows_t = Vec::new();
+    for r in &rows {
+        rows_t.push(vec![
+            if r.oracle { format!("{} (оракул)", r.label) } else { r.label.to_string() },
+            frac(r.nom),
+            frac(r.sag),
+            format!("{:+}", d(r)),
+        ]);
+    }
+    out.push_str("### Политика × доля ориентаций при 61.5 и 86.7 мс\n\n");
+    out.push_str(
+        "Те же 36 ориентаций × 4 скорости и тот же бейзлайн. «Доля» — сколько ψ₀ забивают хоть на \
+         одной скорости. Колонка 3.0 В — это та же политика на просевшей батарее: длина фиксированной \
+         дозы выбрана на 3.7 В и НЕ пересчитана, замкнутый контур работает по датчикам, оракул — \
+         верхняя оценка.\n\n",
+    );
+    out.push_str(&table(
+        &["политика", "3.7 В, 61.5 мс", "3.0 В, 86.7 мс", "Δ"],
+        &rows_t,
+    ));
+    out.push_str(&format!(
+        "\n**Сколько теряется от просадки батареи.** Слепая: {} → {}. Фиксированная доза: {} → {} \
+         ({}). Замкнутый контур: {} → {} ({:+}), то есть НЕ теряет, а случайно добирает — про это \
+         ниже. Оракул, длина от 3.7 В: {} → {} ({}). Оракул с перенастройкой: {} → {} ({}).\n\n\
+         Замкнутый контур — единственная политика, которая на просадке не разваливается, и это её \
+         главное свойство: он не хранит длину, а меряет снос. Но обратная связь делает исход \
+         немонотонным. При 3.0 В тяга слабее, поэтому до порога 40.8 мм контур закрывает окно \
+         позже и на другой фазе выноса; на двух ориентациях из 36 эта другая фаза попадает в \
+         допуск ±1.1 мм, а на 61.5 мс не попадала. Это зерно дискретизации (шаг ψ 10°), не \
+         признак того, что слабая батарея помогает: у всех политик, которые хранят настройку \
+         (фикс. доза, оракул), просадка только отнимает.\n\n",
+        r_blind.nom, r_blind.sag,
+        r_fixed.nom, r_fixed.sag, d(&r_fixed),
+        r_closed.nom, r_closed.sag, d(&r_closed),
+        r_oracle.nom, r_tuned.sag, d(&r_tuned),
+        r_oracle.nom, r_oracle.sag, d(&r_oracle),
+    ));
+
+    out.push_str("### Одна фиксированная доза на все расклады\n\n");
+    out.push_str(
+        "Окно полной амплитуды, старт по одометру (20 мм), одна длина на все ψ₀ и скорости. \
+         Кривая — то, из чего выбрано одно число (максимум ориентаций, забитых хотя бы на одной \
+         скорости); при 3.0 В эта же длина не меняется.\n\n",
+    );
+    out.push_str(&fixed_curve_table(&fx_curve, n));
+    out.push_str(&format!(
+        "\nВыбранная длина — **{:.0} мм**: при 3.7 В она забивает {}, при 3.0 В — {}. Длиннее окно \
+         перелетает на медленных ударах, короче — не добирает на быстрых; одна длина не может \
+         угодить всем скоростям, и с ходом 12.05 мм цена ошибки вдвое больше, чем у старой рейки \
+         на 24 мм.\n\n",
+        fixed_len_mm,
+        frac(r_fixed.nom),
+        frac(r_fixed.sag),
+    ));
+
+    out.push_str(
+        "### Куда уходит доза: это импульс, а не путь\n\n\
+         Окно даёт битку не смещение, а боковую СКОРОСТЬ, и он едет с ней до контакта. Замер по \
+         траектории при v = 1.0: окно 200 мм (из них 61.5 мс уходит на первый вынос каретки) \
+         оставляет v_z = 0.066 м/с уже к 0.10 с, а к контакту набегает 57–64 мм — больше 40.8. \
+         Поэтому снос ≈ v_z · t_до_контакта, и цена ошибки в дозе растёт с временем полёта: на \
+         v = 1.0 контакт через ~1.1 с, на 2.5 — через 0.44 с. Время хода режет дозу дважды: пока \
+         каретка ползёт к полному выносу, тяги нет, а на 3.0 В этот участок — 86.7 мс, то есть \
+         пятая часть окна на 1.0 м/с и треть на 2.5; плюс сама сила на 3.0 В ниже (2.92 \
+         против 3.83 Н). Отсюда и разница колонок: та же длина окна на просевшей батарее даёт \
+         меньший импульс, и «попасть в 40.8 ± 1.1 мм» она уже не может.\n\n",
+    );
+
+    out.push_str(&format!(
+        "### Что это значит для железа\n\n\
+         Ни одна честная политика не воспроизводит 34/36 старой идеализации. Слепая — {}, фикс. \
+         доза {:.0} мм — {}, замкнутый контур по сносу — {}, оракул — {}. То есть дозировка на \
+         реальном приводе решена хуже, чем на идеализированной каретке: там фикс. доза давала \
+         18/36, здесь {}, потому что ход вдвое меньше, а снос — это импульс × время, и малейшая \
+         ошибка фазы выноса уводит его из полосы ±1.1 мм. Лучшая реализуемая политика остаётся \
+         замкнутой по сносу ({}), но и она не тянет на «забивает везде».\n\n\
+         Движок считает стык ЧЕСТНО: направляющая — это сам шар, а не земля. Поэтому реакция рейки \
+         не поглощается, и замеренный ход {:.1} мс на 5 % короче модельных {:.1} (шар откатывается \
+         назад, относительное ускорение выше), а продольная скорость битка падает на ~5 % за толчок \
+         (1.000 → 0.953 м/с при v = 1.0). `radial.py` этого не видит: там направляющая привинчена к \
+         земле. Для долей это неважно (все ветки считаются одним движком), но «61.5 мс» — модельная \
+         справка, а не то, что покажет энкодер в шаре.\n\n\
+         Повторяемость: раз снос — импульс, умноженный на время полёта, требование 1 мм переводится \
+         в допуск на импульс порядка 1–2 мс времени хода. Разброс {:.1} мс (4.2→3.0 В) от просадки в \
+         этот бюджет не влезает ни при какой политике — это и есть главный вывод свипа.\n",
+        frac(r_blind.nom),
+        fixed_len_mm,
+        frac(r_fixed.nom),
+        frac(r_closed.nom),
+        frac(r_oracle.nom),
+        frac(r_fixed.nom),
+        frac(r_closed.nom),
+        st_nom,
+        crate::radial::T_STROKE_NOM_MS,
+        st_sag - st_max,
+    ));
+
+    write("radial", &out);
+    RadialSummary {
+        n,
+        rows,
+        fixed_len_mm,
+        fixed_nom: count_any_rad(&fixed_n),
+        fixed_sag: count_any_rad(&fixed_s),
+        stroke_nom_ms: st_nom,
+        stroke_sag_ms: st_sag,
+        stroke_max_ms: st_max,
+    }
+}
+
+pub fn verdict(rail: &SweepSummary, hinge: &SweepSummary, rad: &RadialSummary) {
     let n = rail.n;
     let frac = |x: usize| format!("{}/{} ({:.0} %)", x, n, 100.0 * x as f32 / n as f32);
     let oracle = "**да**";
@@ -2488,9 +2955,72 @@ pub fn verdict(rail: &SweepSummary, hinge: &SweepSummary) {
             "верхняя оценка".into(),
         ],
     ];
+    // The CAD article, at the charged battery. Same baseline, same policies.
+    let rad_row = |label: &str, row: &RadialRow, what: &str| {
+        vec![
+            String::new(),
+            label.into(),
+            format!("{}/{} ({:.0} %)", row.nom, rad.n, 100.0 * row.nom as f32 / rad.n as f32),
+            if row.oracle { oracle.into() } else { no.into() },
+            what.into(),
+        ]
+    };
+    let mut rows = rows;
+    for r in &rad.rows {
+        let label = match r.label {
+            "слепая, максимум сразу (12.05 мм)" => "слепо, максимум с первого шага",
+            "одна фикс. доза, длина по 3.7 В" => "одно окно фикс. длины",
+            "замкнутый контур по сносу (правило it14)" => "замкнутый контур по измеренному сносу",
+            "замкнутый контур + упреждение возврата" => "контур + упреждение возврата пружины",
+            "оракул, перенастроен на каждом напряжении" => "идеально (длина и амплитуда на пару)",
+            _ => "оракул, длина от 3.7 В на 3.0 В",
+        };
+        let what = match r.label {
+            "слепая, максимум сразу (12.05 мм)" => "доза заведомо велика",
+            "одна фикс. доза, длина по 3.7 В" => "одна длина на все ψ₀ и скорости",
+            "замкнутый контур по сносу (правило it14)" => "порог по сносу, ψ₀ не читает",
+            "замкнутый контур + упреждение возврата" => "нужен датчик сноса и T возврата",
+            "оракул, перенастроен на каждом напряжении" => "верхняя оценка",
+            _ => "цена просадки батареи",
+        };
+        rows.push(rad_row(label, r, what));
+    }
+    // First cell of the CAD block: give it its own header row.
+    let at = rows.len() - rad.rows.len();
+    rows[at][0] = "**CAD-каретка** `pyr68_radial` (62.8 г, ±12.05 мм, рейка)".into();
     out.push_str(&table(
         &["конструкция", "политика управления", "доля ориентаций", "оракул?", "чего стоит"],
         &rows,
+    ));
+    // The sag table: the same policies with the same tuning, 3.0 V bus.
+    let mut sag_rows = Vec::new();
+    for r in &rad.rows {
+        sag_rows.push(vec![
+            r.label.to_string(),
+            format!("{}/{} ({:.0} %)", r.nom, rad.n, 100.0 * r.nom as f32 / rad.n as f32),
+            format!("{}/{} ({:.0} %)", r.sag, rad.n, 100.0 * r.sag as f32 / rad.n as f32),
+            format!("{:+}", r.sag as i32 - r.nom as i32),
+        ]);
+    }
+    out.push_str(
+        "\n### Просадка батареи: 3.7 В (61.5 мс) против 3.0 В (86.7 мс)\n\n\
+         Та же политика, та же настройка, другая шина. Ничего не перенастраивается, кроме строки \
+         «оракул, перенастроен». Фиксированная доза сохраняет длину окна, выбранную на 3.7 В; \
+         замкнутый контур работает по своим датчикам и потому меняет поведение сам.\n\n",
+    );
+    out.push_str(&table(
+        &["политика (CAD-каретка)", "3.7 В", "3.0 В", "Δ"],
+        &sag_rows,
+    ));
+    out.push_str(&format!(
+        "\nЗамер движка: ход {:.1} мс при 3.7 В и {:.1} мс при 3.0 В, возврат {:.1} мс без тока. \
+         Разброс хода 3.7→3.0 В — {:.1} мс, 4.2→3.0 В — {:.1} мс при бюджете 2 мс на повторяемость \
+         1 мм.\n",
+        rad.stroke_nom_ms,
+        rad.stroke_sag_ms,
+        crate::radial::T_RETURN_MS,
+        rad.stroke_sag_ms - rad.stroke_nom_ms,
+        rad.stroke_sag_ms - rad.stroke_max_ms,
     ));
 
     out.push_str(&format!(
@@ -2547,13 +3077,38 @@ pub fn verdict(rail: &SweepSummary, hinge: &SweepSummary) {
             .join(" / ")
     ));
     out.push_str(&format!(
+        "6. **CAD-каретка не добирает до идеализации, и причина — время хода, а не геометрия.** \
+         Слепая доза даёт {}, фикс. доза {:.0} мм — {}, замкнутый контур по сносу — {}, оракул с \
+         перенастройкой — {}. На просевшей батарее (3.0 В, 86.7 мс) те же три политики дают \
+         {} / {} / {} из 36: фикс. доза теряет {:.0} ориентации, контур не теряет ни одной, но \
+         и не держит их ({} → {}, {:+}), оракул с длиной от 3.7 В — {:.0} из {}. Отсутствие потерь \
+         у контура не спасает качество: {} против {} у оракула.\n",
+        frac(rad.rows[0].nom),
+        rad.fixed_len_mm,
+        frac(rad.rows[1].nom),
+        frac(rad.rows[2].nom),
+        frac(rad.rows[4].nom),
+        rad.rows[0].sag,
+        rad.rows[1].sag,
+        rad.rows[2].sag,
+        (rad.rows[1].nom as i32 - rad.rows[1].sag as i32) as f32,
+        rad.rows[2].nom,
+        rad.rows[2].sag,
+        rad.rows[2].sag as i32 - rad.rows[2].nom as i32,
+        (rad.rows[4].nom as i32 - rad.rows[4].sag as i32) as f32,
+        rad.rows[4].nom,
+        frac(rad.rows[2].nom),
+        frac(rad.rows[4].nom),
+    ));
+    out.push_str(&format!(
         "\n**Что модель не может.** Доказать попадание в рот 74 мм она не может: допуск ±1.1 мм, а \
          остаточная ошибка движка — десятые доли миллиметра. Серво возвышения идеально отслеживает \
          команду; на железе момент удержания гуляет с частотой качения, поэтому все доли выше — \
-         верхние оценки. Спиновое трение, борта, шов, люфт и задержка привода не моделируются. Груз шарнира — \
-         идеальные 65 г, как в модели it15 (8.09 мН·м, 0.585 м/с²); у рейки симулятор считает \
-         каретку 60 г с ходом 24 мм, а it15 выводит ползун 62.844 г с каналом Ø4 и ходом 12.05 мм \
-         (`a = 1.02` против 0.526 м/с², см. §4).\n"
+         верхние оценки. Спиновое трение, борта, шов, люфт и задержка привода не моделируются. \
+         Груз шарнира — идеальные 65 г, как в модели it15 (8.09 мН·м, 0.585 м/с²). У рейки теперь \
+         две ветки: историческая идеализация 60 г / 24 мм / сервопривод 1.2 Н (строки выше, \
+         «диск, одна ось») и CAD-каретка 62.844 г / ±12.05 мм / рейка с пружиной и детентом \
+         (`radial`, §7); вторая и есть изделие.\n"
     ));
     emit_top("verdict", &out);
 }
@@ -3170,5 +3725,48 @@ pub fn hinge() -> SweepSummary {
         accel_psi0: a_psi0,
         accel_psi90: a_psi90,
         accel_full: a_full,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sagged battery (86.7 ms stroke) must not pot MORE orientations than a
+    /// charged one (61.5 ms) when the policy keeps its tuning: a slower stroke
+    /// spends more of the window before the carriage is at full offset, so the
+    /// same length gives a smaller lateral impulse. That is the claim the fixed
+    /// dose has to satisfy, and it is checked here.
+    ///
+    /// The closed loop is deliberately NOT part of this test: it has no stored
+    /// tuning, and on the full sweep it pots 6/36 at 3.7 V and 8/36 at 3.0 V
+    /// (`results.md` §7) because feedback lands on a different phase of the
+    /// stroke. A test that hid that behind a coarse grid would be a false
+    /// reassurance.
+    ///
+    /// Release-only: it is a sweep, and in a debug build the same runs take
+    /// minutes. `cargo test --release` is the suite that gates merges.
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn sag_does_not_help_a_fixed_dose() {
+        let psis: Vec<f32> = (0..8).map(|i| i as f32 * 45.0).collect();
+        let speeds = ONE_SPEEDS;
+        let amp = crate::radial::STROKE_M;
+        let v_nom = crate::radial::V_NOM;
+        let v_sag = crate::radial::V_SAG;
+
+        let (len, _) = fixed_dose_rad(&psis, &speeds, v_nom, amp);
+        let fixed_n = grid(&psis, &speeds, |p| radial_cfg(p, v_nom), |v, c| {
+            strat_fixed_a(v, c, len / 1000.0, amp)
+        });
+        let fixed_s = grid(&psis, &speeds, |p| radial_cfg(p, v_sag), |v, c| {
+            strat_fixed_a(v, c, len / 1000.0, amp)
+        });
+        assert!(
+            count_any_rad(&fixed_s) <= count_any_rad(&fixed_n),
+            "sag pots {} > {} with the 3.7 V dose",
+            count_any_rad(&fixed_s),
+            count_any_rad(&fixed_n)
+        );
     }
 }

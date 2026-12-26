@@ -7,10 +7,16 @@
 //!
 //! * `slider` — the it10 prismatic joint: a 60 g carriage on a rail fixed in the
 //!   shell. Kept for the `oneaxis` comparison, because that is the mechanism the
-//!   earlier iterations measured.
+//!   earlier iterations measured. It is a **historical idealization**: 60 g and
+//!   ±24 mm, driven by a velocity servo with a 1.2 N ceiling, which is neither
+//!   the CAD carriage (62.844 g, ±12.05 mm) nor its rack. `radial = true`
+//!   switches the same joint to the real article (`radial.rs`).
 //! * `hinge` — the accepted design (`docs/decision.md` §1e): one 65 g load on a
 //!   2-DOF hinge, azimuth + elevation, driven by an N20 with a torque-speed line
 //!   and a slew ceiling. See `hinge.rs`.
+//! * `radial` — `pyr68_radial` as drawn: the carriage mass, stroke and the
+//!   rack + return-spring + detent drive from `src/apool/radial.py`, generated
+//!   into `radial_params.rs`. See `radial.rs`.
 //!
 //! The engine is used for what the spike says it is good at — rolling, cloth
 //! friction, geometry — and not for the strike: the ball-ball impact is computed
@@ -21,6 +27,7 @@
 
 use crate::hinge::{Hinge, M_LOAD_HINGE};
 use crate::impact::{self, Ball};
+use crate::radial;
 
 use rapier3d::prelude::*;
 
@@ -31,6 +38,17 @@ pub const M_BALL: f32 = 0.281; // shell mass, kg
 /// takes the model's number so the analytic formulas and the engine agree.
 pub const I_BALL: f32 = 1.4518e-4; // kg m^2
 pub const M_SLIDER: f32 = 0.060; // internal carriage of the old rail, kg
+/// `pyr68_radial` as drawn (generated from the python model). The body that
+/// slides is the model's *moving mass* — load 62.844 g plus rack, magnet and
+/// reflected pinion inertia = 66.951 g — so the drive accelerates it exactly as
+/// `radial.stroke_time_s` does. The shell carries the rest, `281 − 66.951` g, so
+/// the pair still weighs the article's 281.000 g; inertia stays the tube's own.
+pub const M_CARRIAGE_RADIAL: f32 = radial::MOVING_KG;
+pub const M_SHELL_RADIAL: f32 = radial::BALL_M_KG - M_CARRIAGE_RADIAL;
+pub const I_SHELL_RADIAL: f32 = radial::BALL_I_KGM2;
+/// The steel load alone: what strikes the target face (`cue_impact_ball`).
+pub const M_LOAD_RADIAL: f32 = radial::LOAD_KG;
+pub const D_RADIAL: f32 = radial::STROKE_M;
 pub const MU: f32 = 0.20; // cloth friction
 pub const MU_R: f32 = 0.01; // rolling resistance, Ø68 on cloth
 pub const MU_BB: f32 = 0.05; // ball-ball friction (throw)
@@ -100,6 +118,11 @@ pub struct SimCfg {
     pub solver_iters: usize,
     pub restitution: f32,
     pub slider: bool,
+    /// `pyr68_radial`: the CAD carriage (mass, ±12.05 mm) on a real rack +
+    /// return spring + detent. Implies `slider`.
+    pub radial: bool,
+    /// Bus voltage of the drive, V. 3.7 = charged 1S, 3.0 = the sag scenario.
+    pub v_bus: f32,
     /// Accepted design: 65 g load on a 2-DOF hinge instead of the rail.
     pub hinge: bool,
     /// Elevation travel of the hinge, degrees. 90° = the whole sphere, i.e. the
@@ -133,6 +156,8 @@ impl Default for SimCfg {
             solver_iters: 16,
             restitution: 0.0,
             slider: true,
+            radial: false,
+            v_bus: radial::V_NOM,
             hinge: false,
             hinge_elev_deg: ELEV_MAX_DEG,
             hinge_phi_deg: 0.0,
@@ -168,6 +193,12 @@ pub struct Sim {
     /// Keep the joint axis on world +Z every step (idealized two-axis drive).
     pub world_lateral: bool,
     pub mu_r: f32,
+    /// `pyr68_radial` drive on the same prismatic joint (`radial.rs`).
+    pub radial: bool,
+    pub v_bus: f32,
+    /// Mass and inertia of the shell body alone (the load is a second body).
+    pub cue_mass: f32,
+    pub cue_inertia: f32,
 }
 
 const G_GROUND: Group = Group::GROUP_1;
@@ -262,7 +293,12 @@ impl Sim {
                 .collision_groups(ground_groups()),
         );
 
-        let mp = MassProperties::new(Vector::ZERO, M_BALL, Vector::splat(I_BALL));
+        let (cue_mass, cue_inertia) = if cfg.radial {
+            (M_SHELL_RADIAL, I_SHELL_RADIAL)
+        } else {
+            (M_BALL, I_BALL)
+        };
+        let mp = MassProperties::new(Vector::ZERO, cue_mass, Vector::splat(cue_inertia));
         let (cue, _) = world.insert(
             RigidBodyBuilder::dynamic()
                 .translation(Vector::new(x0, R, z0))
@@ -295,17 +331,26 @@ impl Sim {
         let mut slider = None;
         let mut joint = None;
         if cfg.slider && !cfg.hinge {
-            let smp = MassProperties::new(
-                Vector::ZERO,
-                M_SLIDER,
-                Vector::splat(0.4 * M_SLIDER * SLIDER_R * SLIDER_R),
-            );
+            let (sm, si, lim) = if cfg.radial {
+                (M_CARRIAGE_RADIAL, radial::LOAD_I_KGM2, D_RADIAL)
+            } else {
+                (M_SLIDER, 0.4 * M_SLIDER * SLIDER_R * SLIDER_R, D_MAX)
+            };
+            let smp = MassProperties::new(Vector::ZERO, sm, Vector::splat(si));
+            let mut body = RigidBodyBuilder::dynamic()
+                .translation(Vector::new(x0, R, z0))
+                .can_sleep(false)
+                .linear_damping(0.0)
+                .angular_damping(0.0);
+            // The carriage keeps its weight: the perpendicular component is what
+            // the rail transmits to the shell and what steers. Only the
+            // *along-rail* component, which `radial.py` omits (horizontal guide),
+            // is cancelled in `radial_step`.
+            if cfg.radial {
+                body = body.gravity_scale(1.0);
+            }
             let (sl, _) = world.insert(
-                RigidBodyBuilder::dynamic()
-                    .translation(Vector::new(x0, R, z0))
-                    .can_sleep(false)
-                    .linear_damping(0.0)
-                    .angular_damping(0.0),
+                body,
                 ColliderBuilder::ball(SLIDER_R)
                     .mass_properties(smp)
                     .friction(0.0)
@@ -318,10 +363,10 @@ impl Sim {
                 PrismaticJointBuilder::new(axis_local)
                     .local_anchor1(Vector::ZERO)
                     .local_anchor2(Vector::ZERO)
-                    .limits([-D_MAX, D_MAX])
+                    .limits([-lim, lim])
                     .contacts_enabled(false)
                     .motor_velocity(0.0, act.damp)
-                    .motor_max_force(act.fmax)
+                    .motor_max_force(if cfg.radial { 0.0 } else { act.fmax })
                     .build(),
             );
             slider = Some(sl);
@@ -363,6 +408,10 @@ impl Sim {
             joint_axis_local: axis_local,
             world_lateral: cfg.world_lateral,
             mu_r: cfg.mu_r,
+            radial: cfg.radial,
+            v_bus: cfg.v_bus,
+            cue_mass,
+            cue_inertia,
         }
     }
 
@@ -415,7 +464,9 @@ impl Sim {
             let rb = self.world.bodies.get_mut(self.cue).unwrap();
             rb.apply_impulse_at_point(imp, p, true);
         }
-        if let Some(jh) = self.joint {
+        if self.radial && self.joint.is_some() {
+            self.radial_step();
+        } else if let Some(jh) = self.joint {
             if self.world_lateral {
                 // Re-project the rail onto world +Z every step. The bodies'
                 // relative rotation is locked by the joint, so both local axes
@@ -436,14 +487,15 @@ impl Sim {
         }
 
         // Rolling resistance: rapier has none.
-        let n_cue = M_BALL
-            + if self.hinge.is_some() {
-                M_LOAD
-            } else if self.slider.is_some() {
-                M_SLIDER
-            } else {
-                0.0
-            };
+        let n_cue = if self.hinge.is_some() {
+            M_BALL + M_LOAD
+        } else if self.radial {
+            self.cue_mass + M_CARRIAGE_RADIAL
+        } else if self.slider.is_some() {
+            M_BALL + M_SLIDER
+        } else {
+            M_BALL
+        };
         {
             let rb = self.world.bodies.get_mut(self.cue).unwrap();
             roll_resist(rb, n_cue, self.mu_r, self.dt);
@@ -465,6 +517,39 @@ impl Sim {
             }
         }
         self.cmd_hold += 1;
+    }
+
+    /// One step of the `pyr68_radial` drive: every force of `radial.py` is
+    /// applied to the carriage body along the rail (the joint's own motor is
+    /// off, the hard stop is the joint limit). The reaction reaches the shell
+    /// through the joint, which is the whole point of the mechanism.
+    fn radial_step(&mut self) {
+        let (Some(sh), Some(jh)) = (self.slider, self.joint) else {
+            return;
+        };
+        // The joint motor must not fight the rack: keep it at zero force.
+        {
+            let j = self.world.impulse_joints.get_mut(jh, true).unwrap();
+            j.data.set_motor_max_force(JointAxis::LinX, 0.0);
+        }
+        let (rot, pos, vel) = {
+            let rb = self.world.bodies.get(self.cue).unwrap();
+            (*rb.rotation(), rb.translation(), rb.linvel())
+        };
+        let axis = rot.mul_vec3(self.joint_axis_local);
+        let (spos, svel) = {
+            let rs = self.world.bodies.get(sh).unwrap();
+            (rs.translation(), rs.linvel())
+        };
+        let off = (spos - pos).dot(axis);
+        let v_rel = (svel - vel).dot(axis);
+        // `radial.py` is a horizontal-guide 1-DOF equation: no gravity along the
+        // rail. Cancel that component only; the perpendicular one stays and is
+        // the mechanism's steering torque (via the assembly's displaced COM).
+        let f_grav_along = M_CARRIAGE_RADIAL * GRAV * axis.y;
+        let f = radial::carriage_force(self.cmd, off, v_rel, self.v_bus) + f_grav_along;
+        let rs = self.world.bodies.get_mut(sh).unwrap();
+        rs.apply_impulse(axis * (f * self.dt), true);
     }
 
     pub fn set_cmd(&mut self, c: f32) {
@@ -521,14 +606,17 @@ impl Sim {
     /// Mass and inertia of the cue as the strike sees it: shell plus the load,
     /// rigid over the ~0.1 ms of the impact.
     pub fn cue_impact_ball(&self) -> Ball {
-        let (m, d) = if self.hinge.is_some() {
-            (M_LOAD, D_HINGE)
+        let (m, d, i0) = if self.hinge.is_some() {
+            (M_LOAD, D_HINGE, I_BALL)
+        } else if self.radial {
+            let off = self.state().off.abs();
+            (M_CARRIAGE_RADIAL, off.max(1e-4), self.cue_inertia + radial::LOAD_I_KGM2)
         } else if self.slider.is_some() {
-            (M_SLIDER, self.state().off.abs().max(1e-4))
+            (M_SLIDER, self.state().off.abs().max(1e-4), I_BALL)
         } else {
-            (0.0, 0.0)
+            (0.0, 0.0, I_BALL)
         };
-        Ball::new(M_BALL + m, I_BALL + m * d * d)
+        Ball::new(self.cue_mass + m, i0 + m * d * d)
     }
 
     /// Replace the engine's contact response with the analytic impact.
