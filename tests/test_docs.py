@@ -25,7 +25,9 @@ STALE = (
     (re.compile(r"91\s*мс"), "91 мс"),
     (re.compile(r"0\.57(?!\d)\s*м/с²"), "0.57 м/с²"),
     (re.compile(r"1\.33(?!\d)\s*м/с"), "1.33 м/с"),
-    (re.compile(r"0\.006(?!\d)\s*мм"), "0.006 мм"),
+    # 0.006 мм снято в итерации 17: это законное e парковки pyr68_spring, а не
+    # число двухосной сборки. Адресную проверку «e = число модели» делает
+    # test_e_claims_are_model_values, она и ловит подмену.
     (re.compile(r"2\.199(?!\d)"), "2.199 м/с"),
     (re.compile(r"0\.400(?!\d)"), "0.400"),
 )
@@ -386,7 +388,7 @@ class DocNumbersAddressTest(unittest.TestCase):
         allowed = set()
         # все действующие артикулы: с итерации 12 их три, и радиальный пишет
         # своё e (0.032 в парковке) в тех же документах
-        for s in (pyr, pool, P.PYR68_RADIAL):
+        for s in (pyr, pool, P.PYR68_RADIAL, P.PYR68_SPRING):
             allowed.add(round(mass.com_offset_mm(s), 3))
             allowed.add(round(mass.com_offset_states(s)[0][1], 3))
             for e in mass.com_offset_range_mm(s, 0.1):
@@ -395,7 +397,8 @@ class DocNumbersAddressTest(unittest.TestCase):
                 allowed.add(round(e, 3))
         allowed.add(0.2)          # красная линия, [дано]
         allowed.add(1.33)         # потолок трёхосной схемы, docs/decision.md [выведено]
-        for name in ("README.md", "docs/design.md", "docs/decision.md"):
+        for name in ("README.md", "docs/design.md", "docs/decision.md",
+                     "docs/prototypes.md"):
             text = read(name)
             for para in text.split("\n\n"):
                 low = para.lower()

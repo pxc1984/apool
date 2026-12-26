@@ -111,8 +111,14 @@ def peak_power_w(spec=None, v_bus=V_BUS):
 
 
 def hold_current_a(spec=None, v_bus=V_BUS):
-    """Ток, чтобы ДЕРЖАТЬ полный вынос: пружина + трение, А.  [выведено]"""
+    """Ток, чтобы ДЕРЖАТЬ полный вынос: пружина + трение, А.  [выведено]
+
+    У перекидки держать нечем и не надо: вынос держит жёсткий упор, центр —
+    седло перекидки, поэтому ток строго ноль в обоих концах.
+    """
     s = mass._spec(spec)
+    if s.drive_key == "toggle" and s.hold_by_latch:
+        return 0.0
     f = s.spring_max_n + s.guide_fric_n
     tau = f * s.pinion_r_mm / 1000.0 / s.drive_eff
     return tau / mass.motor_k() + P.MS_MOTOR_IDLE_A
@@ -239,6 +245,9 @@ def stroke_time_ms(spec=None, v_bus=V_BUS):
     d = active_drive(s)
     if d.key == "rack":
         return stroke_time_s(s, v_bus) * 1000.0
+    from . import spring          # перекидка считает себя сама (итерация 17)
+    if d.key == "toggle" and spring.enabled(s):
+        return spring.push_time_s(s) * 1000.0
     return d.stroke_ms
 
 
@@ -248,6 +257,9 @@ def return_time_ms(spec=None):
     d = active_drive(s)
     if d.key == "rack":
         return return_time_s(s) * 1000.0
+    from . import spring
+    if d.key == "toggle" and spring.enabled(s):
+        return spring.return_time_s(s) * 1000.0
     return d.return_ms
 
 
@@ -301,6 +313,13 @@ def repeatability(spec=None, volts=(3.0, 3.2, 3.4, 3.7, 4.0, 4.2)):
     её не даёт — разряд 4.2 → 3.0 В растягивает ход в 1.7 раза.
     """
     s = mass._spec(spec)
+    from . import spring
+    if s.drive_key == "toggle" and spring.enabled(s):
+        # У перекидки ход от шины не зависит (его гонит пружина): гуляет только
+        # задержка соленоида, и она ∝ 1/V² — сила ∝ V², а импульс ∝ V²·t.
+        t0 = spring.solenoid_delay_ms(s, 3.7)
+        return [(v, spring.solenoid_delay_ms(s, v),
+                 spring.solenoid_delay_ms(s, v) - t0) for v in volts]
     t0 = stroke_time_s(s, 3.7)
     return [(v, stroke_time_s(s, v) * 1000.0,
              (stroke_time_s(s, v) - t0) * 1000.0) for v in volts]

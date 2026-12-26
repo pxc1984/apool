@@ -13,7 +13,7 @@ import math
 import sys
 
 from . import params as P
-from . import ball, control, drive, impact, mass, radial, vision, v0
+from . import ball, control, drive, impact, mass, radial, spring, vision, v0
 
 
 def fmt_row(cols, widths):
@@ -203,6 +203,26 @@ def report():
             add(f"  {k:<26} {a:>12.3f} {b:>12.3f}")
         else:
             add(f"  {k:<26} {a:>12.1f} {b:>12.1f}")
+    add("")
+
+    sp = P.PYR68_SPRING
+    add("ПЕРЕКИДНАЯ ПРУЖИНА С ЖЁСТКИМ УПОРОМ — артикул pyr68_spring (итерация 17)")
+    add("  тот же Ø%.0f / %.0f г и тот же ползун %.2f г; амплитуду задаёт упор,"
+        % (sp.D_mm, sp.M_g, sp.load_g))
+    add("  а не мотор — мотор только взводит пружину между выстрелами")
+    for k, v in mass.summary(sp):
+        add(f"  {k:<26} {v}")
+    add("")
+    add("  бюджет постоянного времени: джиттер спуска -> доза -> промах у лузы")
+    add(f"  {'джиттер, мс':>12} {'доза, мм':>10} {'у лузы, мм':>11}")
+    for sig, dx, dp in spring.jitter_table(sp):
+        add(f"  {sig:>12.1f} {dx:>10.3f} {dp:>11.1f}")
+    add(f"  допуск у лузы 1.1 мм требует джиттера <= {spring.repeatable_jitter_ms(sp):.3f} мс;"
+        f" у соленоида {sp.sol_jitter_ms:.1f} мс — {'НЕ' if sp.sol_jitter_ms > spring.repeatable_jitter_ms(sp) else ''}проходит")
+    add("")
+    add("  взвод пружины (мотор N20, шина 3.7 В):")
+    for lab, t_ms, margin, verdict in spring.recock_options(sp):
+        add(f"  {lab:<28} {t_ms:>8.0f} мс  запас {margin:>4.2f}  {verdict}")
     add("")
 
     add("МАХОВИК (отозвано 2026-12-26, tag flywheel-v0; числа остаются для истории)")

@@ -1304,6 +1304,19 @@ def mates(spec=None):
             ("рейка стальная m0.5", "пинион m0.5 z18"),
             ("мотор N20 (радиальный)", "энкодер AS5600 (радиальный)"),
         ))
+        if s.drive_key == "toggle":
+            # Перекидная пружина: рейки, пиниона и магнита детента нет; зато
+            # ползун САДИТСЯ на гаситель и на жёсткий упор в полном выносе, а
+            # пружины упираются в каретку — это контакт по конструкции.
+            gone = {"рейка стальная m0.5", "пинион m0.5 z18", "магнит детента"}
+            out = [m for m in out if not (gone & set(m))]
+            out.extend((
+                ("груз-ползун (заметание)", "эластомер упора"),
+                ("груз-ползун (заметание)", "упор жёсткий Al"),
+                ("эластомер упора", "упор жёсткий Al"),
+                ("пружина перекидная #1", "каретка Al Ø22"),
+                ("пружина перекидная #2", "каретка Al Ø22"),
+            ))
         return tuple(out)
     for i in range(s.axes):
         num = i + 1
@@ -1867,6 +1880,9 @@ def summary(spec=None):
     s = _spec(spec)
     if is_radial(s):
         from . import radial          # ленивый импорт: radial сам импортирует mass
+        from . import spring
+        tog = s.drive_key == "toggle" and spring.enabled(s)
+        e_cycle = (spring.spring_energy_j(s) if tog else radial.energy_per_cycle_j(s))
         rows = [
             ("артикул", s.label),
             ("масса / диаметр", "%.0f г / %.2f мм" % (s.M_g, s.D_mm)),
@@ -1896,18 +1912,23 @@ def summary(spec=None):
             ("повторяемость хода", "%.0f мс разброс при 4.2→3.0 В (нужно ≤2)"
              % (max(r[1] for r in radial.repeatability(s))
                 - min(r[1] for r in radial.repeatability(s)))),
-            ("правка вынос+возврат", "%.0f мДж"
-             % (radial.energy_per_cycle_j(s) * 1000)),
-            ("обороты", "%.0f холостых, нужно %.0f"
-             % (motor_rpm(P.MS_BATT_V),
-                60.0 * max_offset_mm(s) / 1000.0
-                / (s.pinion_r_mm / 1000.0) / (radial.stroke_time_s(s)) / (2 * math.pi))),
-            ("правок на заряд", "%.0f (мотор)"
-             % (battery_j(s) / radial.energy_per_cycle_j(s))),
+            ("правка вынос+возврат", "%.0f мДж (%s)"
+             % (e_cycle * 1000, "работа пружины" if tog else "мотор")),
+            ("обороты", ("%.0f холостых; взвод %.0f мс"
+                         % (motor_rpm(P.MS_BATT_V), spring.recock_time_s(s) * 1000.0))
+             if tog else
+             ("%.0f холостых, нужно %.0f"
+              % (motor_rpm(P.MS_BATT_V),
+                 60.0 * max_offset_mm(s) / 1000.0
+                 / (s.pinion_r_mm / 1000.0) / (radial.stroke_time_s(s))
+                 / (2 * math.pi)))),
+            ("правок на заряд", "%.0f (%s)"
+             % (battery_j(s) / (spring.shot_energy_j(s) if tog else e_cycle),
+                "выстрел" if tog else "мотор")),
             ("ожидание / игра", "%.1f / %.2f ч"
              % (standby_hours(s),
                 battery_ah(s) / (P.MS_STANDBY_MA / 1000.0
-                                 + radial.energy_per_cycle_j(s) / P.MS_BATT_V))),
+                                 + e_cycle / P.MS_BATT_V))),
             ("неувязка масс", "%+.3f г" % closure_error(s)),
             ("кольцо Pb", "%.2f г (вход)" % ring_g(s)),
             ("U до подгонки", "%.1f г·мм" % unbalance_gmm(s)),
@@ -1917,6 +1938,10 @@ def summary(spec=None):
             ("плотность", "%.2f г/см³" % density_g_cm3(s)),
             ("мотор stall 3.7 В", "%.2f А" % motor_stall_current_a(P.MS_BATT_V)),
         ]
+        if s.drive_key == "toggle":
+            from . import spring       # ленивый: spring сам импортирует mass
+            if spring.enabled(s):
+                rows.extend(spring.summary_rows(s))
         return rows
     t_flip, w_max, w_final, e_flip = flip_kinematics(s, P.MS_BATT_V, 180.0)
     t90, _, _, e90 = flip_kinematics(s, P.MS_BATT_V, 90.0)
