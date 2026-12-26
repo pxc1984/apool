@@ -345,6 +345,20 @@ class PendulumTest(unittest.TestCase):
         self.assertLess(mass.hang_free_speed_mps(), mass.hold_limit_mps())
         self.assertGreater(mass.hang_free_speed_mps(), 0.5)
 
+    def test_frame_turns_half_a_turn_per_correction(self):
+        """За одну правку на 1 м/с рама поворачивается примерно на 180°.
+
+        Это и есть довод против рейки: её направление тяги лежит в раме и за
+        правку переворачивается, а поперечная компонента диска — вдоль оси
+        качения, и её поворот рамы не трогает.
+        """
+        turn = (1.0 / mass.outer_r()) * 2.0 * mass.flip_kinematics(P.MS_BATT_V, 90.0)[0]
+        self.assertGreater(turn, 3.6)      # 224° > 180°: направление рейки
+        self.assertLess(turn, 4.2)         # за правку переворачивается
+        # доля рейки в её же системе отсчёта не меняется, но в мире знак
+        # переворачивается: |cos| одинаков, а сам cos — нет
+        self.assertAlmostEqual(abs(math.cos(turn)), abs(math.cos(turn + math.pi)), places=12)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

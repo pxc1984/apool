@@ -73,6 +73,8 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.trim_mass_g():.2f}",                            # 0.23
                 f"{mass.closure_error():+.2f}".replace("-", "−"),       # +0.02
                 f"{mass.load_envelope_mm():.2f}",                       # 21.87
+                "перпендикулярна оси",                                  # геометрия диска
+                "180°",
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 27.5
                 f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.79
             ],
