@@ -57,6 +57,17 @@ def rotor_inertia_disk(mass_g, r_mm=RING_R_MM):
     return 0.5 * (mass_g / 1000.0) * (r_mm / 1000.0) ** 2
 
 
+def ball_inertia_v0():
+    """Собственный момент качения версии 0: I/(m·r²) из её же распределения масс.
+
+    Не ball_inertia() основного шара: у v0 другая оболочка, другой ротор и
+    привод. Раньше hold_speed брал чужой момент (5.47e-5 вместо 6.65e-5) и
+    завышал скорость на 6%.
+    """
+    m = P.BALL_M / 1000.0
+    return inertia_ratio() * m * outer_r() ** 2
+
+
 def hold_speed(mass_g, rpm=RPM_MAX, r_mm=RING_R_MM):
     """Скорость шара, пока кольцевой ротор держит rpm (ось поперёк кату). [выведено]
 
@@ -66,7 +77,7 @@ def hold_speed(mass_g, rpm=RPM_MAX, r_mm=RING_R_MM):
     """
     ir = rotor_inertia_ring(mass_g, r_mm)
     return ir * rpm * 2.0 * math.pi / 60.0 * outer_r() / (
-        ball_inertia() + (P.BALL_M / 1000.0) * outer_r() ** 2)
+        ball_inertia_v0() + (P.BALL_M / 1000.0) * outer_r() ** 2)
 
 
 def spinup_time(mass_g, rpm=RPM_MAX, r_mm=RING_R_MM, tau=None):
@@ -82,7 +93,7 @@ def spinup_time(mass_g, rpm=RPM_MAX, r_mm=RING_R_MM, tau=None):
     w = rpm * 2.0 * math.pi / 60.0
     t_wheel = rotor_inertia_ring(mass_g, r_mm) * w / tau
     v = hold_speed(mass_g, rpm, r_mm)
-    a_motor = tau * outer_r() / (ball_inertia() + (P.BALL_M / 1000.0) * outer_r() ** 2)
+    a_motor = tau * outer_r() / (ball_inertia_v0() + (P.BALL_M / 1000.0) * outer_r() ** 2)
     return max(t_wheel, v / min(a_motor, accel_horizontal()))
 
 
@@ -127,14 +138,12 @@ def steer_spin(radius_m, v=0.3):
 
 def steer_torque(radius_m, v=0.3, t_s=0.3):
     """Момент, чтобы закрутить шар до этой Ω_z. [выведено] τ = I·Ω/t."""
-    from .ball import ball_inertia
-    return ball_inertia() * steer_spin(radius_m, v) / t_s
+    return ball_inertia_v0() * steer_spin(radius_m, v) / t_s
 
 
 def spin_decay(radius_m, v=0.3):
     """Сколько живёт закрутка до затухания о сукно. [выведено] t = L/τ."""
-    from .ball import ball_inertia
-    return ball_inertia() * steer_spin(radius_m, v) / spin_friction()
+    return ball_inertia_v0() * steer_spin(radius_m, v) / spin_friction()
 
 
 # ---------------------------------------------------------------------------
