@@ -318,5 +318,33 @@ class ContractAndPhaseTest(unittest.TestCase):
                                places=12)
 
 
+class PendulumTest(unittest.TestCase):
+    """Груз висит, а не закреплён: у шара есть маятниковая мода и низкий ЦМ.
+
+    Это не барьер качения (смещение вертикально и не вращается с корпусом),
+    но и не «твёрдое тело». Числа должны быть выведены, а не взяты на глаз.
+    """
+
+    def test_com_sits_below_centre(self):
+        from apool import params as P
+        e_mm = mass.load_mass_g() * mass.max_offset_mm() / P.BALL_M
+        self.assertAlmostEqual(e_mm, 2.36, places=2)
+        # низкий ЦМ не должен превращаться в барьер: он вертикален и не
+        # поворачивается с корпусом, поэтому в v_min не входит
+        self.assertGreater(e_mm, 10 * mass.com_offset_mm())
+
+    def test_pendulum_frequency_matches_formula(self):
+        m = mass.load_mass_g() / 1000.0
+        d = mass.max_offset_mm() / 1000.0
+        j = mass.load_inertia()[1] + m * d * d
+        self.assertAlmostEqual(mass.pendulum_omega_rad_s(),
+                               math.sqrt(m * P.G * d / j), places=9)
+
+    def test_free_hang_ends_below_hold_limit(self):
+        # висит сам только до 0.79 м/с; выше ведёт мотор, но до 1.33 м/с
+        self.assertLess(mass.hang_free_speed_mps(), mass.hold_limit_mps())
+        self.assertGreater(mass.hang_free_speed_mps(), 0.5)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

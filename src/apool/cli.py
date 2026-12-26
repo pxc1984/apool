@@ -84,6 +84,10 @@ def report():
         f"{mass.unbalance_azimuth_deg():.0f}° из балласта {mass.ballast_g():.1f} г")
     add(f"  остаток после подгонки e = {mass.com_offset_mm():.3f} мм, барьер "
         f"{mass.barrier_j()*1000:.2f} мДж, v_min = {mass.v_min_mps():.3f} м/с")
+    add(f"  груз висит: ЦМ ниже центра на {mass.load_mass_g()*mass.max_offset_mm()/P.BALL_M:.2f} мм, "
+        f"маятник {mass.pendulum_omega_rad_s():.1f} рад/с, висит сам до "
+        f"{mass.hang_free_speed_mps():.2f} м/с; за правку оболочка уходит на то же "
+        f"смещение")
     add("")
     add("  энергия и батарея:")
     add(f"  правка (вынос и возврат) {mass.energy_per_correction_j()*1000:.0f} мДж; "

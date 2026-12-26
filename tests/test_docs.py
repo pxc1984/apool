@@ -59,6 +59,8 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.hold_limit_mps():.2f} м/с",                     # 1.33
                 f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
                 f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 124
+                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 27.5
+                f"{mass.load_mass_g()*mass.max_offset_mm()/P.BALL_M:.2f} мм",  # 2.36
                 "$51",
             ],
             design: [
@@ -71,6 +73,8 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.trim_mass_g():.2f}",                            # 0.23
                 f"{mass.closure_error():+.2f}".replace("-", "−"),       # +0.02
                 f"{mass.load_envelope_mm():.2f}",                       # 21.87
+                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 27.5
+                f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.79
             ],
         }
         for doc, values in checks.items():
