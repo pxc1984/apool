@@ -1,0 +1,42 @@
+# Метаданные пакета (PEP 621). Источник истины по зависимостям — здесь.
+#
+# Рантайм расчётов — чистый stdlib: `PYTHONPATH=src python3 -m apool.cli report`
+# работает без установки вообще. Зависимости появляются только там, где нужен
+# внешний рендерер (PDF через cairosvg), и живут в extras, а не в [project.dependencies].
+#
+# Лок-файл: `uv.lock` (полное дерево, все платформы) и производный от него
+# `requirements.txt` (тот же набор плюс хеши — для pip и для make). Оба генерируются
+# одной командой `make lock`; руками не правятся.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apool"
+version = "0.1.0"
+description = "Бильярдный шар с грузом на диске: инженерная модель, чертежи, отчёт"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "pxc1984" }]
+# Рантайм-зависимостей нет намеренно: модель считается stdlib-ом (см. README, раздел «Сборка»).
+dependencies = []
+
+[project.optional-dependencies]
+# PDF-листы: SVG -> PDF. Нужен системный libcairo (apt install libcairo2).
+fig = ["cairosvg>=2.9,<3"]
+# Инструмент, которым пересобирается лок-файл. Не нужен ни тестам, ни расчётам.
+dev = ["uv>=0.9,<1"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv]
+# `uv sync` без флагов ставит только сам пакет; extras подключаются явно:
+#   uv sync --extra fig        окружение для make / PDF
+#   uv sync --extra fig --extra dev   плюс uv для пересборки лока
