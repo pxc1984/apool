@@ -243,6 +243,24 @@ class PartyTrickTest(unittest.TestCase):
         self.assertGreater(v0.steer_torque(0.35), v0.spin_friction())
         self.assertGreater(v0.spin_decay(0.35), 0.5)
 
+    def test_mass_distribution_disqualifies_it_as_cue_ball(self):
+        # биток живёт на I/(m·r²) = 0.4: оттуда высота естественного ката
+        self.assertGreater(v0.inertia_ratio(), 0.45)
+        self.assertLess(v0.inertia_ratio(), 0.55)
+        self.assertGreater(v0.spin_loss(), 0.10)
+
+    def test_shell_is_a_drumhead_over_air(self):
+        # за стенкой воздух: под кием она идёт на миллиметры, а не на микроны
+        f = v0.cue_force()
+        self.assertGreater(v0.shell_gap_mm(), 4.0)
+        self.assertGreater(v0.shell_deflection(f, 5.0), 2.0 * v0.solid_deflection(f))
+        self.assertGreater(v0.shell_deflection(f) * 1000.0, v0.shell_gap_mm())
+
+    def test_contact_patch_outgrows_the_wall_early(self):
+        # критерий записки: пятно мало по сравнению со стенкой. Уже на 1 м/с — нет
+        self.assertGreater(v0.patch_ratio(1.0), 1.5)
+        self.assertGreater(v0.patch_ratio(8.0), 4.0)
+
     def test_thin_shell_is_a_toy(self):
         # 1.5 мм не держит бильярдный удар: предел на порядок ниже разбоя
         self.assertLess(v0.shell_limit_speed(), 1.0)
