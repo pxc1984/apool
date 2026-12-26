@@ -24,87 +24,91 @@ def report():
     out = []
     add = out.append
 
-    add(f"APOOL {P.REV} / {P.DATE} — вариант 4.1: груз на диске внутри шара\n")
+    add(f"APOOL {P.REV} / {P.DATE} — вариант 4.1: груз на диске, два артикула\n")
 
-    add("ГРУЗ НА ДИСКЕ (вариант 4.1, принято 2026-12-26, итерация 04)")
-    for k, v in mass.summary():
+    add("АРТИКУЛЫ (R и M — входы модели, итерация 05)")
+    add(f"  {'артикул':24} {'Ø, мм':>6} {'M, г':>6} {'осей':>5} {'a на ось':>9} "
+        f"{'a сумма':>8} {'I/mr²':>7} {'e, мм':>7} {'v_min':>7}")
+    for s in (P.POOL57, P.PYR68):
+        r = mass.article_row(s)
+        add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
+            f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
+            f"{r['e_mm']:>7.3f} {r['v_min']:>7.3f}")
+    add("  основной артикул — pyr68 (Ø68, 281 г, две оси); pool57 — второй.")
+    add("")
+
+    act = P.ACTIVE
+    add(f"ГРУЗ НА ДИСКЕ — основной: {act.label}")
+    for k, v in mass.summary(act):
         add(f"  {k:<26} {v}")
     add("")
-    add("  бюджет массы (сверху вниз, балласт — вход, а не остаток):")
+    add("  бюджет массы (сверху вниз, кольцо и шайбы — вход, а не остаток):")
     add(f"  {'№':>3} {'масса, г':>9}  позиция")
-    for n, name, g in mass.mass_budget():
+    for n, name, g in mass.mass_budget(act):
         add(f"  {n:>3} {g:>9.3f}  {name}")
-    add(f"  {'':>3} {sum(r[2] for r in mass.mass_budget()):>9.3f}  СУММА ДЕТАЛЕЙ")
-    add(f"  {'':>3} {P.BALL_M:>9.3f}  цель; неувязка {mass.closure_error():+.3f} г "
-        f"(подгоняется шайбами на весах)")
+    add(f"  {'':>3} {sum(r[2] for r in mass.mass_budget(act)):>9.3f}  СУММА ДЕТАЛЕЙ")
+    add(f"  {'':>3} {act.M_g:>9.3f}  цель; неувязка {mass.closure_error(act):+.3f} г")
     add("")
     add("  груз и полость:")
-    add(f"  сектор r {P.MS_LOAD_R1_MM:.0f}..{P.MS_LOAD_R2_MM:.1f} мм, "
-        f"{P.MS_LOAD_ANGLE_DEG:.1f}°, {P.MS_LOAD_T_MM:.0f} мм по оси: "
-        f"масса {mass.load_mass_g():.2f} г, площадь {mass.load_area_mm2():.0f} мм²")
-    add(f"  вынос ЦМ {mass.max_offset_mm():.2f} мм, габарит в сфере "
-        f"{mass.load_envelope_mm():.2f} мм против R_in {mass.inner_r_mm():.2f} мм")
-    add(f"  I осях: оси диска {mass.load_inertia()[0]:.2e}, оси качения "
-        f"{mass.load_inertia()[1]:.2e} кг·м²")
+    add(f"  сектор r {mass.load_r1_mm(act):.1f}..{mass.load_r2_mm(act):.1f} мм, "
+        f"{act.load_angle_deg:.1f}°, t {mass.load_t_mm(act):.2f} мм по оси: "
+        f"масса {mass.load_mass_g(act):.2f} г на ось, площадь {mass.load_area_mm2(act):.0f} мм²")
+    add(f"  вынос ЦМ {mass.max_offset_mm(act):.2f} мм, габарит в сфере "
+        f"{mass.load_envelope_mm(act):.2f} мм против R_in {mass.inner_r_mm(act):.2f} мм")
+    add("")
+    add("  направления тяги (множество зависит от позы диска):")
+    a_ax = mass.accel_axis_mps2(act)
+    for delta in (90.0, 45.0, 0.0):
+        lo, hi = mass.thrust_envelope(act, delta)
+        add(f"    δ={delta:>4.0f}°: min {lo:.3f} .. max {hi:.3f} м/с²")
+    add(f"    две оси достают до любого направления: "
+        f"{'да' if mass.two_axes_cover_plane(act, 90.0) else 'нет'}, "
+        f"минимум {mass.min_accel_any_direction(act, 90.0):.3f} м/с²")
     add("")
     add("  механизм: диск 4.1 против рейки 4.0 (рейка — история):")
     add(f"  {'механизм':<24} {'тяга, м/с²':>10} {'масса, г':>8} {'цена':>5} "
         f"{'время':>6}  направление")
-    for row in mass.mechanism_rows():
+    for row in mass.mechanism_rows(act):
         add(f"  {row['name']:<24} {row['accel_mps2']:>10.2f} {row['mass_g']:>8.1f} "
             f"{row['price']:>5.0f} {row['time_s']*1000:>6.0f}  {row['directions']}")
-    better = mass.mechanism_better()
-    add(f"  диск лучше по направлению, на {better['mass_delta_g']:+.1f} г и "
-        f"{better['price_delta']:+.0f}$; пиковая тяга — {better['accel_ratio']:.2f} "
-        f"от рейки ({better['accel_ratio']-1:+.0%})")
-    add(f"  рейка: радиальный стек {mass.rack_radial_stack_mm():.1f} мм при "
-        f"R_in {mass.inner_r_mm():.2f} мм, ход падает до {P.MS_RACK_STROKE_MM:.2f} мм")
     add("")
-    add("  мотор: одна паспортная строка (6 В, 1000 об/мин, 0.10 А, 39.2 мН·м)")
-    add(f"  K = {mass.motor_k():.4f} Н·м/А, R = {mass.motor_r_ohm():.2f} Ом, "
-        f"ток stall {mass.motor_stall_current_a():.2f} А [выведено]")
+    add("  мотор: одна паспортная строка (6 В), числа — на шине батареи")
+    add(f"  K = {mass.motor_k():.4f} Н·м/А, R = {mass.motor_r_ohm():.2f} Ом; "
+        f"stall на {P.MS_BATT_V:.1f} В = {mass.motor_stall_current_a(P.MS_BATT_V):.2f} А "
+        f"(на 6 В — {mass.motor_stall_current_a(6.0):.2f} А)")
     add(f"  на шине {P.MS_BATT_V:.1f} В: {mass.motor_rpm(P.MS_BATT_V):.0f} холостых "
         f"об/мин против нужных {mass.required_rpm():.0f} "
         f"({mass.motor_rpm(P.MS_BATT_V)/mass.required_rpm()-1:+.0%})")
-    t_flip, w_max, e_flip = mass.flip_kinematics(P.MS_BATT_V)
-    add(f"  переворот выноса 180°: {t_flip*1000:.0f} мс, ω_max {w_max:.0f} рад/с, "
-        f"{e_flip*1000:.0f} мДж; правка 90°+90° — "
-        f"{mass.energy_per_correction_j()*1000:.0f} мДж")
-    add(f"  продольная тяга держится до {mass.hold_limit_mps():.2f} м/с; на 1 м/с "
-        f"ток удержания {mass.hold_current_a(1.0)*1000:.0f} мА")
+    t_flip, w_max, e_flip = mass.flip_kinematics(act, P.MS_BATT_V, 180.0)
+    add(f"  переворот выноса 180° С ОСТАНОВКОЙ: {t_flip*1000:.0f} мс (гейт "
+        f"{mass.flip_gate_ms():.0f}), ω_max {w_max:.0f} рад/с; правка 90°+90° — "
+        f"{mass.energy_per_correction_j(act)*1000:.0f} мДж")
+    add(f"  продольная тяга держится до {mass.hold_limit_mps(act):.2f} м/с; на 1 м/с "
+        f"ток удержания {mass.hold_current_a(act, 1.0)*1000:.0f} мА")
     add("")
-    add("  статический баланс:")
-    add(f"  {'узел':<32} {'г':>5} {'r, мм':>6} {'азимут':>7} {'момент, г·мм':>13}")
-    for name, m_g, r_mm, az, _ in P.MS_PARTS:
-        add(f"  {name:<32} {m_g:>5.1f} {r_mm:>6.1f} {az:>7.0f} "
-            f"{m_g*r_mm:>13.1f}")
-    add(f"  несбалансированный момент {mass.unbalance_gmm():.1f} г·мм -> "
-        f"e {mass.unbalance_gmm()/P.BALL_M:.3f} мм; мотор на оси в баланс не входит")
-    add(f"  подгонка: {mass.trim_mass_g():.2f} г на азимут "
-        f"{mass.unbalance_azimuth_deg():.0f}° из балласта {mass.ballast_g():.1f} г")
-    add(f"  остаток после подгонки e = {mass.com_offset_mm():.3f} мм, барьер "
-        f"{mass.barrier_j()*1000:.2f} мДж, v_min = {mass.v_min_mps():.3f} м/с")
-    add(f"  груз висит: ЦМ ниже центра на {mass.load_mass_g()*mass.max_offset_mm()/P.BALL_M:.2f} мм, "
-        f"маятник {mass.pendulum_omega_rad_s():.1f} рад/с, висит сам до "
-        f"{mass.hang_free_speed_mps():.2f} м/с; за правку оболочка уходит на то же "
-        f"смещение")
+    add("  статический баланс 3D:")
+    add(f"  {'узел':<32} {'г':>5} {'x, мм':>6} {'y, мм':>6} {'z, мм':>6} {'Ux':>7} {'Uy':>7} {'Uz':>7}")
+    for p in act.parts:
+        add(f"  {p.name:<32} {p.m_g:>5.1f} {p.x_mm:>6.1f} {p.y_mm:>6.1f} {p.z_mm:>6.1f} "
+            f"{p.m_g*p.x_mm:>7.1f} {p.m_g*p.y_mm:>7.1f} {p.m_g*p.z_mm:>7.1f}")
+    ux, uy, uz = mass.residual_unbalance_vector_gmm(act)
+    add(f"  |U| до подгонки {mass.unbalance_gmm(act):.1f} г·мм; шайбы "
+        f"{mass.trim_g(act):.2f} г гасят плоскость; остаток "
+        f"({ux:.1f}, {uy:.1f}, {uz:.1f}) -> e = {mass.com_offset_mm(act):.3f} мм")
+    add(f"  барьер {mass.barrier_j(act)*1000:.2f} мДж, v_min = {mass.v_min_mps(act):.3f} м/с "
+        f"(e считается из |U|, а не из допуска)")
     add("")
     add("  энергия и батарея:")
-    add(f"  правка (вынос и возврат) {mass.energy_per_correction_j()*1000:.0f} мДж; "
-        f"пол по току холостого хода "
-        f"{P.MS_BATT_V*P.MS_MOTOR_IDLE_A*2*t_flip*1000:.0f} мДж")
-    add(f"  правок на заряд (только мотор) {mass.corrections_per_charge():.0f}; "
-        f"ожидание {mass.standby_hours():.1f} ч при {P.MS_STANDBY_MA:.2f} мА; "
-        f"игра при 1 правке/с {mass.play_hours(1.0):.2f} ч "
-        f"({mass.corrections_in_play(1.0):.0f} правок)")
-    add(f"  хранение в light sleep ({P.MS_LIGHTSLEEP_MA:.2f} мА): "
-        f"{mass.light_sleep_hours():.0f} ч")
+    add(f"  батарея {mass.battery_ah(act)*1000:.0f} мА·ч: ожидание "
+        f"{mass.standby_hours(act):.1f} ч при {P.MS_STANDBY_MA:.2f} мА; игра при 1 правке/с "
+        f"{mass.play_hours(act, 1.0):.2f} ч ({mass.corrections_in_play(act, 1.0):.0f} правок)")
+    add(f"  правок на заряд (только мотор) {mass.corrections_per_charge(act):.0f}; "
+        f"light sleep {mass.light_sleep_hours(act):.0f} ч")
     add("")
-    add("  I/(m·r²) по узлам:")
-    for name, m_kg, c in mass.inertia_parts():
+    add("  I/(m·r²) по узлам (ось качения):")
+    for name, m_kg, c in mass.inertia_parts(act):
         add(f"    {name:<32} {m_kg*1000:>6.2f} г × {c:.3f}")
-    add(f"    итого {mass.inertia_ratio('iso'):.3f} — не 0.400: подгонки нет, "
-        f"оболочка 4 мм даёт 0.582")
+    add(f"    итого {mass.inertia_ratio(act, 'iso'):.3f} ")
     add("")
 
     add("МАХОВИК (отозвано 2026-12-26, tag flywheel-v0; числа остаются для истории)")
@@ -228,19 +232,21 @@ def report():
     add("  числа оставлены, чтобы старый тег оставался воспроизводимым.")
     add("")
     add("ВЫВОД ПО ВАРИАНТУ 4.1")
-    add("  Груз 40 г на диске: вынос 10.0 мм, момент 3.94 мН·м, разгон "
-        f"{mass.accel_mps2():.2f} м/с² = {mass.slip_fraction()*100:.0f}% μ·g")
-    add("  в ЛЮБОМ азимуте и с любым знаком — это и есть управление направлением.")
-    add(f"  Кривизна на 1 м/с: радиус {mass.curvature_m():.2f} м, смещение "
-        f"{mass.correction_mm_per_m(1.0):.0f} мм на метр пути; на 0.3 м/с — "
-        f"{mass.curvature_m(v=0.3):.2f} м.")
-    add(f"  Ниже v_min = {mass.v_min_mps():.3f} м/с шар может встать тяжёлой "
-        f"стороной: e = {mass.com_offset_mm():.3f} мм после подгонки.")
-    add(f"  Батарея: {mass.standby_hours():.1f} ч ожидания или "
-        f"{mass.play_hours(1.0):.2f} ч игры с правкой раз в секунду; "
-        f"{mass.corrections_per_charge():.0f} правок по мотору.")
-    add("  Рейка 4.0 оставлена историей: она давала 0.87 м/с² на одной прямой и")
-    add("  ноль в 30% ориентаций. Решение — docs/decision.md §1a.")
+    add(f"  {P.ACTIVE.label}: груз {P.ACTIVE.load_g:.0f} г на ось, вынос "
+        f"{mass.max_offset_mm(P.ACTIVE):.1f} мм, момент {mass.torque_nm(P.ACTIVE)*1000:.2f} мН·м,")
+    add(f"  разгон {mass.accel_axis_mps2(P.ACTIVE):.2f} м/с² на ось и "
+        f"{mass.accel_mps2(P.ACTIVE):.2f} м/с² по двум осям = "
+        f"{mass.slip_fraction(P.ACTIVE)*100:.0f}% μ·g.")
+    add("  Направления: один диск — линия/эллипс/круг по позе; две оси — любое.")
+    add(f"  Кривизна на 1 м/с: радиус {mass.curvature_m(P.ACTIVE, v=1.0):.2f} м, смещение "
+        f"{mass.correction_mm_per_m(P.ACTIVE, 1.0):.0f} мм на метр пути; на 0.3 м/с — "
+        f"{mass.curvature_m(P.ACTIVE, v=0.3):.2f} м.")
+    add(f"  Ниже v_min = {mass.v_min_mps(P.ACTIVE):.3f} м/с шар может встать тяжёлой "
+        f"стороной: e = {mass.com_offset_mm(P.ACTIVE):.3f} мм из |U|/M.")
+    add(f"  Батарея: {mass.standby_hours(P.ACTIVE):.1f} ч ожидания или "
+        f"{mass.play_hours(P.ACTIVE, 1.0):.2f} ч игры с правкой раз в секунду; "
+        f"{mass.corrections_per_charge(P.ACTIVE):.0f} правок по мотору.")
+    add("  Рейка 4.0 оставлена историей. Решение — docs/decision.md §1a.")
     return "\n".join(out)
 
 
