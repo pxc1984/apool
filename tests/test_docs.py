@@ -138,7 +138,7 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        for head, total in (("## BOM Ø68 (основной, пирамида, две оси)", 70),
+        for head, total in (("## BOM Ø68 (основной, пирамида, две оси — отозвано)", 70),
                             ("## BOM Ø57.15 (второй, пул, одна ось)", 51)):
             block = doc.split(head)[1].split("\n## ")[0]
             amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
