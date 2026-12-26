@@ -9,10 +9,11 @@
 документации и в чертеже брались из одного места.
 """
 
+import math
 import sys
 
 from . import params as P
-from . import ball, control, drive, impact, vision, v0
+from . import ball, control, drive, impact, mass, vision, v0
 
 
 def fmt_row(cols, widths):
@@ -23,7 +24,67 @@ def report():
     out = []
     add = out.append
 
-    add(f"APOOL {P.REV} / {P.DATE} — шар с маховиком: что выводится и чего нет\n")
+    add(f"APOOL {P.REV} / {P.DATE} — вариант 4: перемещаемая масса внутри шара\n")
+
+    add("ПЕРЕМЕЩАЕМАЯ МАССА (вариант 4, принято 2026-12-26)")
+    for k, v in mass.summary():
+        add(f"  {k:<26} {v}")
+    add("")
+    add("  бюджет массы:")
+    add(f"  {'№':>3} {'масса, г':>9}  позиция")
+    for n, name, g in mass.mass_budget():
+        add(f"  {n:>3} {g:>9.3f}  {name}")
+    add(f"  {'':>3} {sum(r[2] for r in mass.mass_budget()):>9.3f}  ИТОГО "
+        f"(неувязка {mass.closure_error():+.6f} г)")
+    add("")
+    add("  геометрия хода: заявленный ход 25 мм против того, что влезает в сферу")
+    add(f"  {'m, г':>5} {'d_max, мм':>10} {'τ, мН·м':>9} {'a, м/с²':>8} {'доля μ·g':>9}")
+    for row in mass.geometry_table():
+        add(f"  {row['m_g']:>5.0f} {row['d_max']:>10.2f} "
+            f"{row['tau_real_mNm']:>9.2f} {row['a_real']:>8.2f} {row['slip_frac']:>9.2f}")
+    add(f"  заявленные 9.81 мН·м и 1.45 м/с²: момент сходится, разгон — только "
+        f"при I=0.40·m·r²; честный I даёт {mass.accel_mps2(40.0, 25.0):.2f} м/с², "
+        f"а реальный ход {mass.max_offset_mm():.1f} мм даёт {mass.accel_mps2():.2f} м/с²")
+    add("")
+    add("  механизмы хода (16.1 мм, 90 мс):")
+    add(f"  {'механизм':<28} {'об/мин':>7} {'момент':>7} {'масса':>6} {'цена':>5} {'время':>6}")
+    for row in mass.mechanism_rows():
+        rpm = "-" if row["rpm"] is None else f"{row['rpm']:.0f}"
+        tq = "-" if row["torque_mNm"] is None else f"{row['torque_mNm']:.2f}"
+        add(f"  {row['name']:<28} {rpm:>7} {tq:>7} {row['mass_g']:>6.1f} "
+            f"{row['price']:>5.0f} {row['time_s']*1000:>6.0f}")
+    add("")
+    add("  ориентация и фаза:")
+    add(f"  правка полным ходом: 1.0 м/с — {mass.correction_mm_per_m(1.0):.0f} мм/м, "
+        f"0.3 м/с — {mass.correction_mm_per_m(0.3):.0f} мм/м, "
+        f"0.1 м/с — {mass.correction_mm_per_m(0.1):.0f} мм/м (ось поперёк кату)")
+    add(f"  одна случайная ось даёт в среднем {mass.axis_factor_single():.2f} от этого, "
+        f"две ортогональные — {mass.axis_factor_two():.2f}")
+    add(f"  фазовая память оси в плоскости кату: "
+        f"{mass.phase_factor(0.1):.2f} / {mass.phase_factor(0.3):.2f} / {mass.phase_factor(1.0):.2f} "
+        f"на 0.1 / 0.3 / 1.0 м/с")
+    add(f"  ошибка фазы от гироскопа: {math.degrees(mass.gyro_phase_error(0.1)):.1f}° … "
+        f"{math.degrees(mass.gyro_phase_error(1.0)):.1f}°, цена при правке 5 мм/м — "
+        f"{mass.phase_cost_mm_per_m(1.0, 5.0):.3f} мм/м")
+    add("")
+    add("  контракт битка: I/(m·r²) в покое "
+        f"{mass.inertia_ratio(axis='iso'):.3f}, при d_max "
+        f"{mass.inertia_ratio(d_mm=mass.max_offset_mm(), axis='perp'):.3f}; "
+        f"остаточный вынос {mass.residual_limit_d_mm():.2f} мм, "
+        f"биение {mass.bob_mm_per_rev(mass.residual_limit_d_mm()):.2f} мм/об")
+    st = mass.stuck_contract()
+    add(f"  груз застрял на d_max: разгон {st['accel']:.2f} м/с² "
+        f"({st['slip_frac']*100:.0f}% μ·g), ЦМ {st['com_mm']:.1f} мм, "
+        f"биение {st['bob_mm']:.1f} мм/об")
+    add("")
+    add("  энергия: правка туда-обратно "
+        f"{mass.energy_per_correction_j()*1000:.0f} мДж, на заряд "
+        f"{mass.corrections_per_charge():.0f} правок; возврат в центр "
+        f"{mass.return_time_s()*1000:.0f} мс, {mass.return_energy_j()*1000:.0f} мДж; "
+        f"ожидание {mass.standby_hours():.0f} ч при {P.MS_STANDBY_MW:.0f} мВт")
+    add("")
+
+    add("МАХОВИК (отозвано 2026-12-26, tag flywheel-v0; числа остаются для истории)")
 
     add("ГЕОМЕТРИЯ И МАССА")
     add(f"  диаметр {P.BALL_D} мм, масса {P.BALL_M} г, стенка {P.WALL} мм")
@@ -135,18 +196,25 @@ def report():
         f"{v0.solid_deflection(v0.cue_force())*1000:.2f} мм у сплошного")
     add("")
 
-    add("ВЫВОД")
+    add("ВЫВОД ПО МАХОВИКУ (отозвано 2026-12-26, tag flywheel-v0)")
     add("  Статически на оси Z шар тяги не получает: скорость пятна от вращения вокруг")
     add("  оси, проходящей через пятно, равна нулю, а замкнутый цикл раскрутка->сброс")
     add("  даёт ноль. Но при кате ось наклоняется, и гиромомент даёт поперечную силу:")
     add(f"  на 1 м/с это {control.gyro_torque(1.0)*1000:.1f} мН·м, {control.gyro_slip_fraction(1.0)*100:.0f}% сцепления;")
-    add(f"  предел чистого качения {control.gyro_clean_limit():.2f} м/с. Поэтому «на Z ничего нет»")
-    add("  заменено на «статической тяги нет, выше 1 м/с сцепление на пределе».")
-    add("  Требование 60 мН·м при 20 витках не обеспечено: 6.47 А = 162C против 107C-rate,")
-    add("  потолок пакета 39.7 мН·м. При 40 витках ток 3.23 А (81C) проходит, но это")
-    add("  13.5 г меди и 5.26 В шины, а окно обмотки не посчитано. Развилка открыта.")
-    add("  Вариант v0 с осью поперёк кату даёт 1.53 м/с, но это другая конструкция.")
-    add("  Альтернативы — docs/decision.md; решение не принято, требуется выбор владельца.")
+    add(f"  предел чистого качения {control.gyro_clean_limit():.2f} м/с. Это история:")
+    add("  числа оставлены, чтобы старый тег оставался воспроизводимым.")
+    add("")
+    add("ВЫВОД ПО ВАРИАНТУ 4")
+    add("  Груз 40 г на рейке: ход 16.1 мм (в 25 мм не влезает), момент 6.31 мН·м,")
+    add(f"  разгон {mass.accel_mps2():.2f} м/с² = {mass.slip_fraction()*100:.0f}% μ·g; сцепление не предел.")
+    add(f"  Полный ход даёт {mass.stroke_impulse()*1000:.0f} мм/с поперечной скорости, то есть")
+    add(f"  {mass.correction_mm_per_m(1.0):.0f} мм/м на 1 м/с, "
+        f"{mass.correction_mm_per_m(0.3):.0f} мм/м на 0.3 м/с, "
+        f"{mass.correction_mm_per_m(0.1):.0f} мм/м на 0.1 м/с.")
+    add(f"  Одна ось в среднем даёт половину ({mass.correction_mm_per_m(1.0, axis_factor=0.5):.0f} мм/м),")
+    add("  а в положении «ось вдоль пути» — ноль. Две оси дают π/4 и не имеют нуля;")
+    add("  это +$20, и без второй оси направление правки не произвольно.")
+    add("  Смета $60 против $214: десятки долларов, но не $21. Решение — docs/decision.md.")
     return "\n".join(out)
 
 
