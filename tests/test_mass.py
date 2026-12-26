@@ -125,13 +125,34 @@ class ShellAndLoadGeometryTest(unittest.TestCase):
                 self.assertGreater(mass.max_offset_mm(s), 5.0)
 
     def test_inertia_is_not_fitted_to_040(self):
+        """c = Σm·r²/(M·R²) считается по узлам и НЕ равен 0.400 (находка 4).
+
+        Опубликованные 0.400 держались на кольце r = 0.86·R_in = 29.24 мм —
+        радиусе, на котором кольцо стоит внутри заметаемого объёма груза.
+        Кольцо может жить только в свободном поясе (27.9 мм), и c другой.
+        """
         for s in BOTH:
             with self.subTest(article=s.key):
                 ratio = mass.inertia_ratio(s, "iso")
                 self.assertGreater(ratio, 0.35)
-                self.assertLess(ratio, 0.45)
+                self.assertLess(ratio, 0.50)
                 total = sum(m for _, m, _ in mass.inertia_parts(s)) * 1000.0
                 self.assertAlmostEqual(total, s.M_g, delta=0.5)
+        c_pyr = mass.inertia_ratio(P.PYR68, "iso")
+        c_pool = mass.inertia_ratio(P.POOL57, "iso")
+        self.assertNotAlmostEqual(c_pyr, 0.400, places=3)     # 0.452
+        self.assertNotAlmostEqual(c_pyr, 0.3819, places=3)    # не «исправленный» 0.3819
+        self.assertNotAlmostEqual(c_pyr, c_pool, places=3)    # две сборки — два c
+
+    def test_ring_radius_is_in_the_free_band(self):
+        """Кольцо стоит между заметанием груза и стенкой, а не внутри первого."""
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                self.assertGreater(mass.ring_r_mm(s), mass.load_r2_mm(s))
+                self.assertLess(mass.ring_r_mm(s), mass.inner_r_mm(s))
+                # 0.86·R_in приходится РОВНО на кромку грузового аннуля
+                self.assertAlmostEqual(0.86 * mass.inner_r_mm(s),
+                                       mass.load_r2_mm(s), places=6)
 
 
 class Balance3DTest(unittest.TestCase):
@@ -221,11 +242,21 @@ class DirectionSetTest(unittest.TestCase):
         self.assertAlmostEqual(lo / hi, math.cos(math.radians(45.0)), places=9)
 
     def test_two_axes_cover_plane_where_one_does_not(self):
-        """Одна ось в линии не достаёт одного направления; две — достают."""
+        """Две оси достают любое направление сразу; одна — только через переворот.
+
+        Итерация 06: основной артикул ОДНООСНЫЙ (двухосный не собирается),
+        поэтому «достаёт всё сразу» проверяется на отозванной сборке, а у
+        действующей проверяется цена: направление поперёк оси требует
+        переворота выноса, и его время — не ноль.
+        """
         self.assertEqual(mass.min_accel_any_direction(P.POOL57, 90.0), 0.0)
         self.assertFalse(mass.two_axes_cover_plane(P.POOL57, 90.0))
-        self.assertGreater(mass.min_accel_any_direction(P.PYR68, 90.0), 0.0)
-        self.assertTrue(mass.two_axes_cover_plane(P.PYR68, 90.0))
+        self.assertGreater(mass.min_accel_any_direction(P.PYR68_2AX, 90.0), 0.0)
+        self.assertTrue(mass.two_axes_cover_plane(P.PYR68_2AX, 90.0))
+        # действующий артикул: одноосный, поперёк оси тяги нет — только после переворота
+        self.assertEqual(mass.min_accel_any_direction(P.PYR68, 90.0), 0.0)
+        self.assertFalse(mass.two_axes_cover_plane(P.PYR68, 90.0))
+        self.assertGreater(mass.flip_time_s(P.PYR68), 0.10)
         # в круге (δ=0) одна ось тоже достаёт всё, но с меньшей силой
         self.assertAlmostEqual(mass.min_accel_any_direction(P.POOL57, 0.0),
                                mass.accel_axis_mps2(P.POOL57), places=9)
@@ -252,12 +283,15 @@ class TwoArticlesTest(unittest.TestCase):
         self.assertEqual(rows["pool57"]["axes"], 1)
         self.assertAlmostEqual(rows["pyr68"]["D"], 68.0)
         self.assertAlmostEqual(rows["pyr68"]["M"], 281.0)
-        self.assertEqual(rows["pyr68"]["axes"], 2)
+        self.assertEqual(rows["pyr68"]["axes"], 1)
         # обе сборки замыкаются и имеют физичную плотность
         for k, r in rows.items():
             self.assertLess(abs(r["closure_g"]), 0.05, k)
-            self.assertAlmostEqual(r["c"], 0.40, delta=0.02, msg=k)
+            self.assertGreater(r["c"], 0.35, k)
+            self.assertLess(r["c"], 0.50, k)
             self.assertGreater(r["accel_axis"], 0.2, k)
+        # c — не константа сборки: у каждой свой (находка 4)
+        self.assertNotAlmostEqual(rows["pyr68"]["c"], rows["pool57"]["c"], places=3)
 
     def test_more_mass_alone_does_not_add_thrust(self):
         """a ∝ 1/M: пул 170 г на ось злее пирамиды 281 г на ось."""
@@ -295,21 +329,30 @@ class MotorTest(unittest.TestCase):
         """Переворот с торможением: остановка в цели, время > прохода угла."""
         for s in BOTH:
             with self.subTest(article=s.key):
-                t_brake, w_brake, _ = mass.flip_kinematics(s, 3.7, 180.0, braking=True)
-                t_cross, w_cross, _ = mass.flip_kinematics(s, 3.7, 180.0, braking=False)
+                t_brake, w_brake, w_fin, _ = mass.flip_kinematics(s, 3.7, 180.0, braking=True)
+                t_cross, w_cross, _, _ = mass.flip_kinematics(s, 3.7, 180.0, braking=False)
                 self.assertGreater(t_brake, t_cross)          # торможение стоит времени
                 self.assertLess(w_brake, w_cross)             # и снижает пик
                 self.assertGreater(t_brake, 0.08)
-                self.assertLess(t_brake, 0.25)
+                self.assertLess(t_brake, 0.30)
+                # остановка: в цели скорость нулевая, перелёт не больше 5°
+                self.assertLess(w_fin, 0.02)
+                prof = mass.flip_profile(s, 3.7, 180.0)
+                self.assertLess(abs(prof["th_fin"] - 180.0), 5.0)
 
     def test_gate_120ms_compared_with_real(self):
         """Гейт ≤120 мс сравнивается с настоящим временем, а не с проходом угла."""
         gate = mass.flip_gate_ms() / 1000.0
         t_pyr = mass.flip_kinematics(P.PYR68, 3.7, 180.0)[0]
-        self.assertLess(t_pyr, gate, "пирамида не проходит гейт %.0f мс" % (gate * 1000))
-        # на 6 В — с запасом
+        # итерация 06: на 1S гейт НЕ выполняется, и это опубликовано
+        self.assertGreater(t_pyr, gate, "1S внезапно прошёл гейт — перепроверь доки")
+        self.assertLess(t_pyr, 1.5 * gate)
+        # на 6 В (2S) — укладывается
         t6 = mass.flip_kinematics(P.PYR68, 6.0, 180.0)[0]
         self.assertLess(t6, t_pyr)
+        self.assertLess(t6, gate)
+        # пул легче и переворачивается быстрее
+        self.assertLess(mass.flip_kinematics(P.POOL57, 3.7, 180.0)[0], t_pyr)
 
     def test_forward_thrust_limit_and_hold_current(self):
         lim = mass.hold_limit_mps(P.POOL57)

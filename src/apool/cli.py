@@ -13,7 +13,7 @@ import math
 import sys
 
 from . import params as P
-from . import ball, control, drive, impact, mass, vision, v0
+from . import ball, control, drive, impact, lean, mass, vision, v0
 
 
 def fmt_row(cols, widths):
@@ -34,7 +34,13 @@ def report():
         add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
             f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
             f"{r['e_mm']:>7.3f} {r['v_min']:>7.3f}")
-    add("  основной артикул — pyr68 (Ø68, 281 г, две оси); pool57 — второй.")
+    add("  основной артикул — pyr68 (Ø68, 281 г, ОДНА ось); pool57 — второй.")
+    add("  отозванные (числа воспроизводимы, в сборку не идут):")
+    for s in P.WITHDRAWN:
+        r = mass.article_row(s)
+        add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
+            f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
+            f"{r['e_mm']:>7.3f} {r['v_min']:>7.3f}")
     add("")
 
     act = P.ACTIVE
@@ -61,9 +67,13 @@ def report():
     for delta in (90.0, 45.0, 0.0):
         lo, hi = mass.thrust_envelope(act, delta)
         add(f"    δ={delta:>4.0f}°: min {lo:.3f} .. max {hi:.3f} м/с²")
-    add(f"    две оси достают до любого направления: "
-        f"{'да' if mass.two_axes_cover_plane(act, 90.0) else 'нет'}, "
-        f"минимум {mass.min_accel_any_direction(act, 90.0):.3f} м/с²")
+    add(f"    одноосная сборка в направлении оси диска: "
+        f"{mass.min_accel_any_direction(act, 90.0):.3f} м/с² — чтобы дать тягу "
+        f"поперёк, вынос сначала переворачивают ({mass.flip_time_s(act)*1000:.0f} мс)")
+    add(f"    две оси (артикул отозван) достают до любого направления: "
+        f"{'да' if mass.two_axes_cover_plane(P.PYR68_2AX, 90.0) else 'нет'}, "
+        f"минимум {mass.min_accel_any_direction(P.PYR68_2AX, 90.0):.3f} м/с² — "
+        f"но эта сборка не собирается, см. ГЕОМЕТРИЮ СБОРКИ")
     add("")
     add("  механизм: диск 4.1 против рейки 4.0 (рейка — история):")
     add(f"  {'механизм':<24} {'тяга, м/с²':>10} {'масса, г':>8} {'цена':>5} "
@@ -79,10 +89,15 @@ def report():
     add(f"  на шине {P.MS_BATT_V:.1f} В: {mass.motor_rpm(P.MS_BATT_V):.0f} холостых "
         f"об/мин против нужных {mass.required_rpm():.0f} "
         f"({mass.motor_rpm(P.MS_BATT_V)/mass.required_rpm()-1:+.0%})")
-    t_flip, w_max, e_flip = mass.flip_kinematics(act, P.MS_BATT_V, 180.0)
+    t_flip, w_max, w_fin, e_flip = mass.flip_kinematics(act, P.MS_BATT_V, 180.0)
+    prof = mass.flip_profile(act, P.MS_BATT_V, 180.0)
+    t6 = mass.flip_kinematics(act, 6.0, 180.0)[0]
     add(f"  переворот выноса 180° С ОСТАНОВКОЙ: {t_flip*1000:.0f} мс (гейт "
-        f"{mass.flip_gate_ms():.0f}), ω_max {w_max:.0f} рад/с; правка 90°+90° — "
-        f"{mass.energy_per_correction_j(act)*1000:.0f} мДж")
+        f"{mass.flip_gate_ms():.0f} — {'пройден' if t_flip*1000 <= mass.flip_gate_ms() else 'НЕ пройден'}), "
+        f"ω_max {w_max:.0f} рад/с, ω в цели {w_fin:.2f}, перелёт {prof['th_fin']-180.0:+.1f}°")
+    add(f"  тот же переворот на 6 В (2S): {t6*1000:.0f} мс — "
+        f"{'укладывается в гейт' if t6*1000 <= mass.flip_gate_ms() else 'тоже нет'}; "
+        f"правка 90°+90° — {mass.energy_per_correction_j(act)*1000:.0f} мДж")
     add(f"  продольная тяга держится до {mass.hold_limit_mps(act):.2f} м/с; на 1 м/с "
         f"ток удержания {mass.hold_current_a(act, 1.0)*1000:.0f} мА")
     add("")
@@ -104,6 +119,37 @@ def report():
         f"{mass.play_hours(act, 1.0):.2f} ч ({mass.corrections_in_play(act, 1.0):.0f} правок)")
     add(f"  правок на заряд (только мотор) {mass.corrections_per_charge(act):.0f}; "
         f"light sleep {mass.light_sleep_hours(act):.0f} ч")
+    add("")
+    add("  e С ГРУЗОМ (ревью it5, находка 2): e деталей — не e сборки")
+    add(f"  {'состояние выноса':<20} {'e, мм':>7} {'v_min, м/с':>11}  что это значит")
+    for (lab, e_mm, v_min), note in zip(mass.com_offset_states(act), (
+            "груз втянут: остаток деталей", "плечо d/2", "рабочий вынос d",
+            "мотор не держит и не отпускает: снять вынос нельзя")):
+        add(f"  {lab:<20} {e_mm:>7.3f} {v_min:>11.3f}  {note}")
+    add(f"  ниже v_min шар не держит линию; выше — катится и вынос оплачивается "
+        f"на каждом обороте (ценой {mass.barrier_j(act)*1000:.2f} мДж)")
+    add("")
+    add("  ПРЕДЕЛ СКОРОСТИ (одно место расчёта: b ≤ 500·a·s²/v²)")
+    s_m, b_mm = mass.speed_limit_geometry(act)
+    add(f"  s = {s_m*1000:.0f} мм (L/3), b_треб = {b_mm:.1f} мм (6R/5), "
+        f"a = {mass.accel_mps2(act):.3f} м/с² -> v_max = {mass.speed_limit_mps(act):.3f} м/с")
+    add(f"  сверка: при 1.00 м/с смещение за путь {mass.correction_at_speed_mm(act):.0f} мм "
+        f"(допуск {b_mm:.1f}); до допуска хватает пути "
+        f"{mass.path_to_required_m(act):.2f} м")
+    add(f"  старый бейзлайн Lean (a = {lean.PYR_A_MPS2:.4f}) даёт "
+        f"{lean.PYR_SPEED_LIMIT_MPS:.3f} м/с — это НЕ этот артикул")
+    add("")
+    add("  ГЕОМЕТРИЯ СБОРКИ (габариты деталей, а не только массы)")
+    for s in (P.PYR68, P.PYR68_2AX, P.POOL57):
+        L = mass.layout(s)
+        add(f"    {s.key:<12} деталей {len(mass.shapes(s)):>2}, собирается: "
+            f"{'да' if L.assembles else 'НЕТ'}  (пересечений разных тел "
+            f"{len(L.body_cross)}, внутри тела {len(L.body_inside)}, "
+            f"сумма {L.total_cross_mm3():.0f} мм3)")
+        for a, b, v in L.body_cross[:4]:
+            add(f"       {a} × {b}: {v:.0f} мм3")
+        for name, r_, r_in in L.outside_cavity[:2]:
+            add(f"       {name} вылезает из полости: {r_:.1f} > {r_in:.1f} мм")
     add("")
     add("  I/(m·r²) по узлам (ось качения):")
     for name, m_kg, c in mass.inertia_parts(act):

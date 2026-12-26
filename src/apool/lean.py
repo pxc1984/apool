@@ -42,10 +42,17 @@ PYR_TOL_MM = (39.40, 42.17)
 POOL_WINDOW_MM = (33.04, 35.52)
 PYR_WINDOW_MM = (40.68, 40.92)
 
+def speed_limit_mps(a_mps2, s_m, b_mm):
+    """v_max = sqrt(500·a·s²/b), из b ≤ 500·a·s²/v².  [Apool.feasible_iff_speed]"""
+    return math.sqrt(500.0 * a_mps2 * s_m * s_m / b_mm)
+
+
 # --- предел скорости по критерию b ≤ 500·a·s²/v² (Apool.feasible_iff_speed,
 #     pool_speed_limit / pyr_speed_limit). v_max = sqrt(500·a·s²/b).
-POOL_SPEED_LIMIT_MPS = 2.441
-PYR_SPEED_LIMIT_MPS = 2.199
+#     Формула — ОДИН раз (speed_limit_mps ниже), константы её не повторяют:
+#     литерал, набранный руками, уже дважды расходился с моделью.
+POOL_SPEED_LIMIT_MPS = round(speed_limit_mps(POOL_A_MPS2, POOL_S_M, POOL_B_REQ_MM), 3)
+PYR_SPEED_LIMIT_MPS = round(speed_limit_mps(PYR_A_MPS2, PYR_S_M, PYR_B_REQ_MM), 3)
 
 # --- максимальный вынос b_max = 2R (Apool.offset_le_twoR, pool_bmax/pyr_bmax)
 POOL_BMAX_MM = 57.15
@@ -59,11 +66,6 @@ MID_NEAR_REACHABLE = False
 def b_req_mm(r_mm):
     """Требуемый вынос дальнего угла: 6R/5.  [Apool.far_offset_generic]"""
     return 1.2 * r_mm
-
-
-def speed_limit_mps(a_mps2, s_m, b_mm):
-    """v_max = sqrt(500·a·s²/b), из b ≤ 500·a·s²/v².  [Apool.feasible_iff_speed]"""
-    return math.sqrt(500.0 * a_mps2 * s_m * s_m / b_mm)
 
 
 def speed_limit_ok(a_mps2, s_m, b_mm, v_max):

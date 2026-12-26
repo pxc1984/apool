@@ -87,7 +87,7 @@ class MassChartsTest(unittest.TestCase):
 
     def test_four_plots(self):
         for n in ("1. НАПРАВЛЕНИЯ ТЯГИ", "2. ПЕРЕВОРОТ 180°",
-                  "3. ДЕРЖАТЬ ВЫНОС", "4. v_min ОТ ОСТАТОЧНОГО ВЫНОСА"):
+                  "3. ДЕРЖАТЬ ВЫНОС", "4. v_min ОТ ВЫНОСА ЦМ"):
             self.assertIn(n, self.svg)
 
     def test_curves_are_dense(self):

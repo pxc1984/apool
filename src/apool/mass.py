@@ -32,6 +32,8 @@
 import functools
 import math
 
+from . import geom
+from . import lean
 from . import params as P
 
 # ---------------------------------------------------------------------------
@@ -193,9 +195,21 @@ def ring_g(spec=None):
     return _spec(spec).ring_g
 
 
+def ring_r_mm(spec=None):
+    """Радиус кольца балласта и подгоночных шайб, мм.  [выведено] из геометрии.
+
+    Кольцо живёт в СВОБОДНОМ экваториальном кольце между наружным радиусом
+    груза и стенкой полости: (r2_груза + R_in)/2. Итерация 05 ставила его на
+    0.86·R_in = 25.8 — ровно на кромку грузового аннуля, т.е. внутри
+    заметаемого объёма груза (ревью it5, находка 3); у пула то же самое.
+    """
+    s = _spec(spec)
+    return 0.5 * (load_r2_mm(s) + inner_r_mm(s))
+
+
 def ballast_r_mm(spec=None):
-    """Радиус кольца и подгоночных шайб, мм: 0.86·R_in.  [выведено]"""
-    return 0.86 * inner_r_mm(spec)
+    """Прежнее имя радиуса кольца (совместимость)."""
+    return ring_r_mm(spec)
 
 
 def trim_g(spec=None):
@@ -244,7 +258,7 @@ def mass_slack_g(spec=None):
 def article_row(spec=None):
     """Строка сравнения артикулов: (подпись, M, D, ...).  [выведено]"""
     s = _spec(spec)
-    t_flip, w_max, _ = flip_kinematics(s, P.MS_BATT_V, 180.0)
+    t_flip, w_max, w_final, _ = flip_kinematics(s, P.MS_BATT_V, 180.0)
     return {
         "key": s.key,
         "label": s.label,
@@ -290,9 +304,9 @@ def inertia_parts(spec=None):
     for i in range(s.axes):
         parts.append(("груз-сектор #%d" % (i + 1), load_mass_g(s) / 1000.0,
                       (load_cm_mm(s) ** 2 + k2_load) / R ** 2))
-    parts.append(("кольцо Pb", ring_g(s) / 1000.0, (0.86 * R / R) ** 2))
+    parts.append(("кольцо Pb", ring_g(s) / 1000.0, (ring_r_mm(s) / R) ** 2))
     if trim_g(s) > 0.0:
-        parts.append(("подгоночные шайбы", trim_g(s) / 1000.0, (0.86 * R / R) ** 2))
+        parts.append(("подгоночные шайбы", trim_g(s) / 1000.0, (ring_r_mm(s) / R) ** 2))
     return parts
 
 
@@ -491,53 +505,73 @@ def required_rpm(flip_s=None):
 
 
 def flip_inertia(spec=None):
-    """Инерция груза с носителем вокруг оси диска, кг·м².  [выведено]"""
+    """Инерция груза с носителем вокруг оси диска, кг·м².  [выведено]
+
+    Носитель берётся из сборки АРТИКУЛА (`s.parts`), а не из глобальной
+    `P.MS_PARTS` (сборка пула): иначе правка `PYR68.parts` не меняет время
+    переворота (ревью it5, находка 11).
+    """
     s = _spec(spec)
     i_axis, _, _ = load_inertia(s)
     j_carrier = 0.0
-    for name, m_g, r_mm, _, k2 in P.MS_PARTS:
-        if "диск" in name:
-            j_carrier = m_g / 1000.0 * (r_mm ** 2 + k2) / 1e6
+    for p in s.parts:
+        if "диск" in p.name:
+            j_carrier = p.m_g / 1000.0 * (p.k2_mm2 + load_r2_mm(s) ** 2) / 1e6
     return i_axis + j_carrier
 
 
-def flip_kinematics(spec=None, v_bus=None, angle_deg=180.0, steps=None, braking=True):
-    """Поворот выноса на angle_deg С ОСТАНОВКОЙ в цели: (t, ω_max, E).  [выведено]
+def flip_profile(spec=None, v_bus=None, angle_deg=180.0, braking=True, dt=2e-5):
+    """Интегрирование переворота с записью траектории (для теста и графика).
 
-    Банг-банг: разгон, затем торможение (реверс напряжения моста). Итерация 04
-    интегрировала до пересечения угла и получала 91 мс — время ПРОХОДА 180°,
-    а не остановки в ней. Здесь вводится фаза торможения, поэтому время
-    больше, а ω на цели ≈ 0.
+    Возвращает dict: t, w_max, w_fin, e, th_fin (рад), samples [(t, th°, ω)].
+    `th_fin` — где вынос реально остановился: если больше цели, это перелёт.
     """
     s = _spec(spec)
     v_bus = P.MS_BATT_V if v_bus is None else v_bus
     j = flip_inertia(s)
     tau_g = load_mass_g(s) / 1000.0 * P.G * max_offset_mm(s) / 1000.0
-    dt = 2e-5
-    max_steps = 400000 if steps is None else steps
+    max_steps = 400000
     th_target = math.radians(angle_deg)
     th = w = t = e = 0.0
     w_max = 0.0
     tau_brake = motor_k() * (v_bus / motor_r_ohm())     # реверс: тормоз ≈ K·V/R
-    for _ in range(max_steps):
+    samples = []
+    for i in range(max_steps):
+        grav = tau_g * math.sin(th)
         if braking and w > 0.0:
-            brake_dist = w * w * j / (2.0 * max(1e-9, tau_brake))
-            if th_target - th <= brake_dist:
-                net = -tau_brake
-            else:
-                net = motor_torque_nm(v_bus, w) - tau_g * math.sin(th)
+            # тормозной путь с учётом того, что гравитация ПОМОГАЕТ тормозить
+            tau_stop = tau_brake + grav
+            brake_dist = w * w * j / (2.0 * max(1e-9, tau_stop))
+            net = -tau_stop if th_target - th <= brake_dist else motor_torque_nm(v_bus, w) - grav
+        elif w <= 0.0 and th < th_target:
+            net = motor_torque_nm(v_bus, w) - grav           # доводка: мотор снова тянет
+        elif w <= 0.0:
+            break                                            # стоим в цели
         else:
-            net = motor_torque_nm(v_bus, w) - tau_g * math.sin(th)
-        if net <= 0.0 and w <= 0.0:
-            break
+            net = motor_torque_nm(v_bus, w) - grav
         w = max(0.0, w + net / j * dt)
         w_max = max(w_max, w)
         th += w * dt
         e += v_bus * motor_current_a(v_bus, w) * dt
         t += dt
-        if th >= th_target:
+        if i % 25 == 0:
+            samples.append((t, math.degrees(th), w))
+        if not braking and th >= th_target:
             break
-    return t, w_max, e
+    samples.append((t, math.degrees(th), w))
+    return {"t": t, "w_max": w_max, "w_fin": w, "e": e,
+            "th_fin": math.degrees(th), "samples": samples}
+
+
+def flip_kinematics(spec=None, v_bus=None, angle_deg=180.0, steps=None, braking=True):
+    """Поворот выноса на angle_deg С ОСТАНОВКОЙ в цели.
+
+    Возвращает (t, ω_max, ω_конечная, E): `ω_конечная` — скорость на цели, и
+    именно она доказывает остановку (ревью it5, находка 9: раньше возвращался
+    ω_max, и «остановка» не проверялась). [выведено]
+    """
+    r = flip_profile(spec, v_bus, angle_deg, braking)
+    return r["t"], r["w_max"], r["w_fin"], r["e"]
 
 
 def flip_time_s(spec=None, v_bus=None):
@@ -659,22 +693,220 @@ def v_min_for_e_mm(e_mm, spec=None):
 
 
 # ---------------------------------------------------------------------------
+# e С ГРУЗОМ: три состояния выноса и «груз застрял» (ревью it5, находка 2)
+#
+# e деталей — это НЕ e сборки. Груз m на плече d даёт собственный момент
+# m·d; при полном выносе он у пула в 13 раз больше остатка деталей, у Ø68 —
+# в 46 раз. Порог ката считается по СУММЕ, а не по остатку неподвижных деталей.
+
+def com_offset_with_load_mm(spec=None, standoff_mm=None):
+    """e сборки при выносе груза `standoff_mm`, мм.  [выведено]
+
+    Вынос — расстояние ЦМ груза от центра шара. Плечо m·d складывается с
+    остатком деталей векторно: в худшем случае (груз в плоскости остатка)
+    это модуль суммы.
+    """
+    s = _spec(spec)
+    d = max_offset_mm(s) if standoff_mm is None else standoff_mm
+    n = s.axes
+    u_parts = residual_unbalance_gmm(s)              # г·мм, остаток деталей
+    u_load = n * load_mass_g(s) * d                  # г·мм, плечо грузов
+    return math.hypot(u_parts, u_load) / s.M_g
+
+
+def com_offset_states(spec=None):
+    """Три состояния выноса + «застрял»: [(подпись, e мм, v_min м/с)].  [выведено]
+
+    `в центре` — груз втянут к оси (плечо 0): остаются только детали;
+    `на половине` — плечо d/2; `полный вынос` — рабочее плечо d;
+    `застрял` — то же плечо, но мотор его не держит И не отпускает: шар
+    обязан проворачивать вынос на каждом обороте (барьер платится всегда).
+    """
+    s = _spec(spec)
+    d = max_offset_mm(s)
+    rows = []
+    for label, d_i in (("груз в центре", 0.0),
+                       ("на половине", d / 2.0),
+                       ("полный вынос", d)):
+        e = com_offset_with_load_mm(s, d_i)
+        rows.append((label, e, v_min_for_e_mm(e, s)))
+    e_stuck = com_offset_with_load_mm(s, d)
+    rows.append(("застрял", e_stuck, v_min_for_e_mm(e_stuck, s)))
+    return rows
+
+
+def v_min_states(spec=None):
+    """То же без подписей: (e_центр, e_half, e_full, e_stuck), мм."""
+    return tuple(r[1] for r in com_offset_states(spec))
+
+
+# ---------------------------------------------------------------------------
+# ГЕОМЕТРИЯ СБОРКИ: габариты и пересечения (ревью it5, находка 1)
+#
+# Бюджет масс сходился при деталях, которые физически стоят друг в друге.
+# Здесь сборка описывается габаритами, и пересечение РАЗНЫХ тел (два диска,
+# статор и вращающийся диск) считается объёмом.
+
+_ROT_PARTS = {
+    # имя детали -> (номер оси, ось вращения)
+    "диск-носитель Al 1.0 мм": (1, "z"),
+    "диск #1 Al 1.0 мм": (1, "z"),
+    "ось и 2 подшипника MR63": (1, "z"),
+    "ось #1 и подшипники": (1, "z"),
+    "диск #2 Al 1.0 мм": (2, "x"),
+    "ось #2 и подшипники": (2, "x"),
+}
+
+
+def shapes(spec=None):
+    """Габариты сборки артикула: tuple[geom.Prism].  [выведено]
+
+    Вращающиеся детали задаются ГАБАРИТОМ ЗАМЕТАНИЯ: груз обязан пройти 180°,
+    диск — полный оборот, поэтому у груза кольцо полное (сектор 176.6° + 180°
+    = 356.6°), у носителя — полный диск. Масса сверяется долей заполнения.
+    """
+    s = _spec(spec)
+    t = load_t_mm(s)
+    r1, r2 = load_r1_mm(s), load_r2_mm(s)
+    out = []
+    for i in range(s.axes):
+        axis = "z" if i == 0 else "x"
+        body = "rot%d" % (i + 1)
+        # заметание 180° превращает сектор в ПОЛНОЕ кольцо той же толщины:
+        # объём габарита вдвое больше самой детали, и масса в нём — двойная
+        out.append(geom.Prism("груз-сектор #%d (заметание)" % (i + 1), body, axis,
+                              -t / 2.0, t / 2.0, "annulus", r1=r1, r2=r2,
+                              fill=1.0, m_g=2.0 * load_mass_g(s), rho=P.MS_MASS_RHO))
+    for p in s.parts:
+        if p.name in _ROT_PARTS:
+            num, axis = _ROT_PARTS[p.name]
+            body = "rot%d" % num
+            if "диск" in p.name:
+                out.append(geom.Prism("диск #%d (заметание)" % num, body, axis,
+                                      -0.5, 0.5, "annulus", r1=0.0, r2=r2,
+                                      fill=0.5, m_g=p.m_g, rho=P.AL_RHO,
+                                      src=p.name))
+            else:
+                out.append(geom.Prism("ось #%d" % num, body, axis,
+                                      -inner_r_mm(s) + 1.5, 3.0,
+                                      "annulus", r1=0.0, r2=3.0, fill=0.42,
+                                      m_g=p.m_g, rho=P.TUBE_RHO, src=p.name))
+            continue
+        desc = (P.SHAPE_OVERRIDES.get(s.key, {}).get(p.name)
+                or P.PART_SHAPES.get(p.name))
+        if desc is None:
+            raise KeyError("у детали %r нет габарита в P.PART_SHAPES" % p.name)
+        body, axis, lo, hi, section, fill, rho = desc
+        if section[0] == "rect":
+            out.append(geom.Prism(p.name, body, axis, lo, hi, "rect",
+                                  a0=section[1], a1=section[2],
+                                  b0=section[3], b1=section[4],
+                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name))
+        else:
+            out.append(geom.Prism(p.name, body, axis, lo, hi, "annulus",
+                                  r1=section[1], r2=section[2],
+                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name))
+    # кольцо балласта: свободное экваториальное кольцо r2_груза..R_in,
+    # ширина — по 0.25 мм зазора с каждой стороны (это и есть проверяемый зазор)
+    ring_w = 0.5 * (inner_r_mm(s) - load_r2_mm(s)) - 0.55
+    vol = ring_g(s) * 1e6 / 11340.0
+    area = math.pi * ((ring_r_mm(s) + ring_w) ** 2 - (ring_r_mm(s) - ring_w) ** 2)
+    ring_h = vol / area / 2.0
+    out.append(geom.Prism("кольцо Pb", "stator", "z", -ring_h,
+                          ring_h, "annulus",
+                          r1=ring_r_mm(s) - ring_w, r2=ring_r_mm(s) + ring_w,
+                          fill=1.0, m_g=ring_g(s), rho=11340.0))
+    if trim_g(s) > 0.0:
+        # шайбы — узкая дуга на том же поясе, прижатая к кольцу снаружи по оси.
+        # Азимут (главное для баланса) в габарит не входит: для ВЛЕЗАНИЯ шайбы
+        # важны радиус и толщина, поэтому моделируется полное кольцо той же массы.
+        vol = trim_g(s) * 1e6 / 11340.0
+        area = 4.0 * math.pi * ring_r_mm(s) * ring_w
+        z0 = ring_h + 0.6
+        h = vol / area
+        out.append(geom.Prism("подгоночные шайбы", "stator", "z", z0, z0 + h,
+                              "annulus", r1=ring_r_mm(s) - ring_w,
+                              r2=ring_r_mm(s) + ring_w,
+                              fill=1.0, m_g=trim_g(s), rho=11340.0))
+    return tuple(out)
+
+
+def mates(spec=None):
+    """Объявленные посадки: пары габаритов, которым стоять друг в друге можно."""
+    s = _spec(spec)
+    out = []
+    for i in range(s.axes):
+        num = i + 1
+        out.append(("груз-сектор #%d (заметание)" % num, "диск #%d (заметание)" % num))
+        out.append(("ось #%d" % num, "диск #%d (заметание)" % num))
+        out.append(("ось #%d" % num, "мотор N20" if s.axes == 1 else "мотор #%d N20" % num))
+    return tuple(out)
+
+
+def layout(spec=None, clearance_mm=0.25):
+    """Проверка компоновки артикула: пересечения разных тел, габарит, массы."""
+    return geom.check_layout(shapes(spec), inner_r_mm(spec), mates(spec),
+                             mass_slack=1.15, clearance=clearance_mm)
+
+
+def layout_ok(spec=None, clearance_mm=0.25):
+    """True, если сборка собирается (для теста и отчёта)."""
+    return layout(spec, clearance_mm).assembles
+
+
+# ---------------------------------------------------------------------------
+# ПРЕДЕЛ СКОРОСТИ — одно место (ревью it5, находки 4-6)
+#
+# Предел считается ОДИН раз: v_max = sqrt(500·a·s²/b_треб), где a — из модели
+# (accel_mps2), s и b_треб — из геометрии Lean-бейзлайна (L/3 и 6R/5).
+
+def speed_limit_geometry(spec=None):
+    """(s пути до цели, b_треб) для артикула, мм/м.  [Apool.far_offset_generic]"""
+    s = _spec(spec)
+    if s.D_mm > 60.0:
+        return lean.PYR_S_M, lean.PYR_B_REQ_MM
+    return lean.POOL_S_M, lean.POOL_B_REQ_MM
+
+
+def speed_limit_mps(spec=None):
+    """Предел скорости по критерию b ≤ 500·a·s²/v², м/с.  [выведено]
+
+    Это ЕДИНСТВЕННОЕ место, где предел считается: README, документы и отчёт
+    печатают это число. Бейзлайн Lean (a = 0.2899) — не предел Ø68.
+    """
+    s_m, b_mm = speed_limit_geometry(spec)
+    return lean.speed_limit_mps(accel_mps2(spec), s_m, b_mm)
+
+
+def correction_at_speed_mm(spec=None, v=1.0):
+    """Нетто-смещение за путь до цели s = L/3 при скорости v, мм.  [выведено]"""
+    s_m, _ = speed_limit_geometry(spec)
+    return 500.0 * accel_mps2(spec) * s_m ** 2 / (v * v)
+
+
+def path_to_required_m(spec=None, v=1.0):
+    """Путь, на котором смещение равно b_треб, м.  [выведено]"""
+    _, b_mm = speed_limit_geometry(spec)
+    return math.sqrt(b_mm * v * v / (500.0 * accel_mps2(spec)))
+
+
+# ---------------------------------------------------------------------------
 # Энергия и батарея
 
 def battery_j(spec=None):
     """Энергия батареи артикула, Дж.  [дано]"""
     s = _spec(spec)
-    ah = 0.200 if s.key == "pyr68" else 0.100
+    ah = 0.200 if s.key.startswith("pyr") else 0.100
     return P.MS_BATT_V * ah * 3600.0
 
 
 def battery_ah(spec=None):
-    return 0.200 if _spec(spec).key == "pyr68" else 0.100
+    return 0.200 if _spec(spec).key.startswith("pyr") else 0.100
 
 
 def energy_per_correction_j(spec=None):
     """Электрика полной правки: вынос 90° и возврат, интеграл V·I.  [выведено]"""
-    _, _, e = flip_kinematics(spec, P.MS_BATT_V, 90.0)
+    _, _, _, e = flip_kinematics(spec, P.MS_BATT_V, 90.0)
     return 2.0 * e
 
 
@@ -716,7 +948,7 @@ def rack_radial_stack_mm():
 def mechanism_rows(spec=None):
     """Сравнение: диск (действующий) и рейка 4.0.  [выведено] + [дано] цены."""
     s = _spec(spec)
-    t_flip, _, _ = flip_kinematics(s, P.MS_BATT_V, 180.0)
+    t_flip, _, _, _ = flip_kinematics(s, P.MS_BATT_V, 180.0)
     d = max_offset_mm(s) / 1000.0
     a_rack = (P.MS_M_G / 1000.0 * P.G * P.MS_RACK_STROKE_MM / 1000.0
               * outer_r(s) / ((s.M_g / 1000.0) * (1.0 + inertia_ratio(s, "roll"))
@@ -807,8 +1039,8 @@ def rotation_time_s(v, spec=None):
 def summary(spec=None):
     """Ключевые числа одной таблицей: (что, значение).  [выведено]"""
     s = _spec(spec)
-    t_flip, w_max, e_flip = flip_kinematics(s, P.MS_BATT_V, 180.0)
-    t90, _, e90 = flip_kinematics(s, P.MS_BATT_V, 90.0)
+    t_flip, w_max, w_final, e_flip = flip_kinematics(s, P.MS_BATT_V, 180.0)
+    t90, _, _, e90 = flip_kinematics(s, P.MS_BATT_V, 90.0)
     rows = [
         ("артикул", s.label),
         ("масса / диаметр", "%.0f г / %.2f мм" % (s.M_g, s.D_mm)),
