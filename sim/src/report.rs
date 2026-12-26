@@ -8,6 +8,39 @@ pub fn emit(id: &str, body: &str) {
     write(id, body);
 }
 
+/// Same as `emit`, but a section that does not exist yet lands at the TOP of the
+/// document, right under the header — for the owner-facing summary, which nobody
+/// should have to scroll to the end to find.
+pub fn emit_top(id: &str, body: &str) {
+    println!("{body}");
+    write_top(id, body);
+}
+
+pub fn write_top(id: &str, body: &str) {
+    let path = Path::new("results.md");
+    let doc = match fs::read_to_string(path) {
+        Ok(d) => d,
+        Err(_) => HEADER.to_string(),
+    };
+    let doc = if doc.contains("# apool-sim") {
+        doc
+    } else {
+        format!("{HEADER}\n{doc}")
+    };
+    let begin = format!("<!-- BEGIN:{id} -->");
+    let end = format!("<!-- END:{id} -->");
+    let section = format!("{begin}\n{}\n{end}", body.trim_end());
+    let out = if let (Some(a), Some(b)) = (doc.find(&begin), doc.find(&end)) {
+        let mut d = doc.clone();
+        d.replace_range(a..b + end.len(), &section);
+        d
+    } else {
+        let cut = doc.find('\n').map(|i| i + 1).unwrap_or(doc.len());
+        format!("{}\n{section}\n{}", &doc[..cut], &doc[cut..])
+    };
+    fs::write(path, out).expect("write results.md");
+}
+
 /// Same as `emit` without the stdout copy — used for checkpoints during a long
 /// sweep, so an interrupted run still leaves a coherent section on disk.
 pub fn write(id: &str, body: &str) {
