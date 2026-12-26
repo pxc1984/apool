@@ -12,3 +12,6 @@ __pycache__/
 # Lean: кеш Mathlib и артефакты сборки в репозиторий не идут
 lean/.lake/
 lean/build/
+
+# Rust: цель сборки симуляции — гигабайты, в git не идёт; results.md — идёт
+sim/target/
