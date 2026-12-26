@@ -714,29 +714,36 @@ def com_offset_with_load_mm(spec=None, standoff_mm=None):
 
 
 def com_offset_states(spec=None):
-    """Три состояния выноса + «застрял»: [(подпись, e мм, v_min м/с)].  [выведено]
+    """Достижимые состояния плеча конкретного груза: [(подпись, e, v_min)].
 
-    `в центре` — груз втянут к оси (плечо 0): остаются только детали;
-    `на половине` — плечо d/2; `полный вынос` — рабочее плечо d;
-    `застрял` — то же плечо, но мотор его не держит И не отпускает: шар
-    обязан проворачивать вынос на каждом обороте (барьер платится всегда).
+    `load_motion="radial"` означает ползун, способный пройти от центра до
+    `max_offset_mm`: выдаются центр, половина хода и полный ход. Для кольца,
+    сектора на диске без радиального хода и шарнирной массы (`fixed`) плечо
+    всегда равно `max_offset_mm`, независимо от угла или питания; недостижимое
+    состояние «груз в центре» не создаётся. «Застрял» указывает тот же вынос,
+    который останется при отказе привода.
     """
     s = _spec(spec)
     d = max_offset_mm(s)
-    rows = []
-    for label, d_i in (("груз в центре", 0.0),
-                       ("на половине", d / 2.0),
-                       ("полный вынос", d)):
-        e = com_offset_with_load_mm(s, d_i)
-        rows.append((label, e, v_min_for_e_mm(e, s)))
-    e_stuck = com_offset_with_load_mm(s, d)
-    rows.append(("застрял", e_stuck, v_min_for_e_mm(e_stuck, s)))
-    return rows
+    if s.load_motion == "radial":
+        distances = (("груз втянут к центру", 0.0),
+                     ("половина радиального хода", d / 2.0),
+                     ("полный радиальный ход", d),
+                     ("застрял на полном ходе", d))
+    elif s.load_motion == "fixed":
+        distances = (("фиксированное плечо", d),
+                     ("застрял на фиксированном плече", d))
+    else:
+        raise ValueError("неизвестная степень свободы груза: %r" % s.load_motion)
+    return [(label,
+             (e := com_offset_with_load_mm(s, distance)),
+             v_min_for_e_mm(e, s))
+            for label, distance in distances]
 
 
 def v_min_states(spec=None):
-    """То же без подписей: (e_центр, e_half, e_full, e_stuck), мм."""
-    return tuple(r[1] for r in com_offset_states(spec))
+    """Кортеж e для достижимых состояний из `com_offset_states`."""
+    return tuple(row[1] for row in com_offset_states(spec))
 
 
 # ---------------------------------------------------------------------------
@@ -781,9 +788,11 @@ def shapes(spec=None):
             num, axis = _ROT_PARTS[p.name]
             body = "rot%d" % num
             if "диск" in p.name:
+                # Носитель — сплошной круг толщиной 1 мм; его габарит заметания
+                # совпадает с кругом, а не является половинным сектором.
                 out.append(geom.Prism("диск #%d (заметание)" % num, body, axis,
                                       -0.5, 0.5, "annulus", r1=0.0, r2=r2,
-                                      fill=0.5, m_g=p.m_g, rho=P.AL_RHO,
+                                      fill=1.0, m_g=p.m_g, rho=P.AL_RHO,
                                       src=p.name))
             else:
                 out.append(geom.Prism("ось #%d" % num, body, axis,

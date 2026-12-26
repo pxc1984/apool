@@ -87,7 +87,7 @@ class MassChartsTest(unittest.TestCase):
 
     def test_four_plots(self):
         for n in ("1. НАПРАВЛЕНИЯ ТЯГИ", "2. ПЕРЕВОРОТ 180°",
-                  "3. ДЕРЖАТЬ ВЫНОС", "4. v_min ОТ ВЫНОСА ЦМ"):
+                  "3. ДЕРЖАТЬ ВЫНОС", "4. v_min ПРИ ДОСТИЖИМОМ ФИКСИРОВАННОМ ПЛЕЧЕ"):
             self.assertIn(n, self.svg)
 
     def test_curves_are_dense(self):
@@ -129,7 +129,8 @@ class MassChartsTest(unittest.TestCase):
         self.assertIn(f"{mass.accel_axis_mps2(s):.2f} м/с²", self.svg)
         self.assertIn(f"{mass.flip_kinematics(s, P.MS_BATT_V, 180.0)[0]*1000:.0f} мс", self.svg)
         self.assertIn(f"{mass.hold_current_a(s, 1.0)*1000:.0f} мА", self.svg)
-        self.assertIn(f"{mass.v_min_mps(s):.3f}", self.svg)
+        self.assertIn(f"{mass.v_min_for_e_mm(mass.com_offset_states(s)[0][1], s):.3f}", self.svg)
+        self.assertIn(f"e = {mass.com_offset_states(s)[0][1]:.2f} мм", self.svg)
         # stall на шине, а не на паспортных 6 В
         self.assertIn(f"{mass.motor_stall_current_a(P.MS_BATT_V)*1000:.0f} мА", self.svg)
 

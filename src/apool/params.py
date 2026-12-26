@@ -198,6 +198,7 @@ class BallSpec:
     table_L_mm: float      # длина игрового поля стола артикула, мм [дано]
     corner_mouth_mm: float # рот угловой лузы, мм [дано]
     parts: tuple           # tuple[Part]
+    load_motion: str = "fixed"  # "fixed" (кольцо/шарнир) | "radial" (ползун 0..d)
 
 
 # Пул Ø57.15 / 170 г, одна ось, Al 4 мм. Осевой вынос: мотор −13 мм,

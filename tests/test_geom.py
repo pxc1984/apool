@@ -84,6 +84,31 @@ class OverlapArithmeticTest(unittest.TestCase):
 class SingleAxisAssemblesTest(unittest.TestCase):
     """Действующие артикулы обязаны собираться."""
 
+    def test_check_layout_flags_mass_over_capacity(self):
+        """Инъекция тяжёлой детали обязана поймать её габаритный дефект.
+
+        Материал: Al в кубе 1 мм³, ёмкость ровно 0.0027 г. Масса 1 г
+        заведомо не помещается; этот тест падал со старым множителем ×1000.
+        """
+        too_heavy = geom.Prism("инъекция тяжёлой детали", "stator", "z",
+                               0.0, 1.0, "rect", a0=0.0, a1=1.0,
+                               b0=0.0, b1=1.0, fill=1.0,
+                               m_g=1.0, rho=2700.0)
+        rep = geom.check_layout((too_heavy,), r_in_mm=10.0)
+        self.assertEqual(len(rep.thin_shapes), 1)
+        name, actual_g, capacity_g = rep.thin_shapes[0]
+        self.assertEqual(name, "инъекция тяжёлой детали")
+        self.assertEqual(actual_g, 1.0)
+        self.assertAlmostEqual(capacity_g, 0.0027)
+        self.assertFalse(rep.assembles)
+
+    def test_mass_capacity_unit_conversion(self):
+        """1 мм³ Al имеет ёмкость 0.0027 г, не 2.7 г."""
+        cube = geom.Prism("Al", "stator", "z", 0.0, 1.0, "rect",
+                          a0=0.0, a1=1.0, b0=0.0, b1=1.0,
+                          rho=2700.0)
+        self.assertAlmostEqual(cube.mass_capacity_g(), 0.0027)
+
     def test_active_articles_assemble(self):
         for s in BOTH:
             with self.subTest(article=s.key):

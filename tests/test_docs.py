@@ -84,8 +84,8 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.curvature_m(v=1.0):.2f} м",                     # 1.80
                 f"{mass.correction_mm_per_m(v=1.0):.0f} мм",            # 277
                 f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 10 289
-                f"{mass.v_min_mps():.3f} м/с",                          # 0.029
-                f"{mass.com_offset_mm():.3f} мм",                       # 0.030
+                f"{mass.v_min_for_e_mm(mass.com_offset_states()[0][1]):.3f} м/с",
+                f"{mass.com_offset_states()[0][1]:.3f} мм",
                 f"{mass.standby_hours():.1f} ч",                        # 4.9
                 f"{mass.hold_limit_mps():.2f} м/с",                     # 1.20
                 f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
@@ -109,7 +109,8 @@ class DocsNumbersTest(unittest.TestCase):
                 "180°",
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",
                 f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.85
-                f"e = {mass.com_offset_mm():.3f} мм",                   # e = 0.030 мм
+                f"e без груза = {mass.com_offset_mm():.3f} мм",         # e = 0.030 мм
+                f"e с текущим грузом = {mass.com_offset_states()[0][1]:.3f} мм",  # 2.787
                 f"{mass.far_offset_mm(P.PYR68):.1f} мм",
                 f"{mass.offset_tolerance_mm(P.PYR68)[0]:.2f}, "
                 f"{mass.offset_tolerance_mm(P.PYR68)[1]:.2f}",         # 39.40, 42.17
