@@ -404,6 +404,27 @@ class DocNumbersAddressTest(unittest.TestCase):
                         self.assertIn(round(value, 3), allowed,
                                       f"{name}: e = {value} мм вне модели: {para[:160]}")
 
+    def test_readme_names_all_three_tolerances(self):
+        """Три допуска (1.38 / 1.1 / 0.11) — три разных вопроса, и все названы.
+
+        Ревью it7, находка 12: печаталось самое широкое число без указания
+        критерия. Здесь проверяется, что в README есть и полоса рта, и строгая
+        модель «шар в створе», и что они не равны.
+        """
+        text = read("README.md")
+        lo, hi = mass.offset_tolerance_mm(P.PYR68)
+        slo, shi = mass.offset_tolerance_mm(P.PYR68, strict_window=True)
+        self.assertIn("%.2f, %.2f" % (lo, hi), text)
+        self.assertIn("%.2f, %.2f" % (slo, shi), text)
+        self.assertIn("1.1 мм", text)          # симуляция по центру цели
+        self.assertLess(shi - slo, hi - lo)
+
+    def test_readme_states_dead_zone_from_model(self):
+        """Мёртвая зона в README — число модели, а не «одно направление»."""
+        text = read("README.md")
+        self.assertIn("%.1f°" % mass.dead_zone_deg(P.PYR68), text)
+        self.assertIn("%.1f%%" % (mass.pose_coverage(P.PYR68) * 100.0), text)
+
     def test_single_number_substitution_is_caught(self):
         """ИНЪЕКЦИЯ: подмена ОДНОГО числа в таблице обязана уронить проверку.
 

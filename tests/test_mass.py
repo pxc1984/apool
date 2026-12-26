@@ -487,6 +487,28 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertLessEqual(tol[0], win[0])
                 self.assertLessEqual(win[1], tol[1])
 
+    def test_dead_zone_and_pose_coverage(self):
+        """Мёртвая зона одной оси — полоса ±11.6°, а не «одно направление».
+
+        Тяга поперёк оси ∝ |cos α|; нужно b_треб/202.91 = 0.201, то есть
+        α ≤ 78.4°. Значит вокруг перпендикуляра 2·11.6° = 23.2° из 180°, и
+        покрытие 87.1% поз. Угол инвариантен к кату и рысканию — довернуть
+        нечем (ревью it7, находка 1).
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                ratio = mass.far_offset_mm(s) / mass.SIM_ALONG_AXIS_MM
+                self.assertAlmostEqual(
+                    mass.dead_zone_deg(s),
+                    90.0 - math.degrees(math.acos(ratio)), places=12)
+                self.assertAlmostEqual(
+                    mass.pose_coverage(s),
+                    1.0 - 2.0 * mass.dead_zone_deg(s) / 180.0, places=12)
+        self.assertAlmostEqual(mass.dead_zone_deg(P.PYR68), 11.6, places=1)
+        self.assertAlmostEqual(mass.pose_coverage(P.PYR68), 0.871, places=3)
+        self.assertGreater(mass.pose_coverage(P.POOL57),
+                           mass.pose_coverage(P.PYR68))
+
     def test_balance_sensitivity_and_v_min_range(self):
         """e = 0.030 мм — номинал идеальной посадки; ошибки дают диапазон.
 
