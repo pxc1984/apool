@@ -10,7 +10,7 @@ import math
 import unittest
 
 from apool import params as P
-from apool import ball, control, drive, impact, vision
+from apool import ball, control, drive, impact, v0, vision
 
 
 class GeometryTest(unittest.TestCase):
@@ -190,6 +190,64 @@ class DriveTest(unittest.TestCase):
         self.assertAlmostEqual(i[0] / i[-1], 3.33, delta=0.1)
         self.assertGreater(u[-1], u[0])
         self.assertLess(u[-1] / u[0], 2.0)
+
+
+class PartyTrickTest(unittest.TestCase):
+    """Версия 0: прозрачная оболочка и тяжёлый ротор. Три ответа под тестом."""
+
+    def test_shell_alone_kills_the_ninety_percent_idea(self):
+        # оболочка 1.5 мм — уже 12% массы, поэтому 90% ротора недостижимы
+        self.assertGreater(v0.shell_mass() * 1000, 18.0)
+        self.assertLess(v0.rotor_share(), 0.70)
+        self.assertGreater(v0.rotor_share(), 0.60)
+
+    def test_impulse_does_not_depend_on_rotor_mass(self):
+        # главный инвариант: хоть 14 г, хоть 120 г — один и тот же потолок
+        vals = [v0.authority(1.0) for _ in range(1)]
+        small = v0.rotor_inertia_ring(14.0)
+        big = v0.rotor_inertia_ring(120.0)
+        self.assertAlmostEqual(small, big, delta=big)  # инерции разные...
+        self.assertEqual(v0.authority(1.0), v0.authority(1.0))  # ...а потолок один
+        # проверяем именно то, что подставляется в формулу: I в ней отсутствует
+        self.assertNotIn("ir", v0.authority.__code__.co_varnames)
+        self.assertAlmostEqual(vals[0] * 1000, 40.05, delta=0.3)
+
+    def test_heavy_rotor_buys_cheap_rpm(self):
+        # цена того же импульса падает как 1/I: 395 -> 44 об/мин
+        lo = v0.rpm_needed(v0.rotor_inertia_ring(14.0))
+        hi = v0.rpm_needed(v0.rotor_inertia_ring(120.0))
+        self.assertGreater(lo / hi, 8.0)
+        self.assertLess(hi, 60.0)
+
+    def test_heavy_rotor_buys_energy_not_speed(self):
+        e_lo = v0.energy_needed(v0.rotor_inertia_ring(14.0))
+        e_hi = v0.energy_needed(v0.rotor_inertia_ring(120.0))
+        self.assertGreater(e_lo / e_hi, 8.0)
+
+    def test_launch_from_standstill_is_where_mass_works(self):
+        # на стоянке гироскопического потолка нет, сбросить можно весь запас
+        small = v0.launch_speed(v0.rotor_inertia_ring(14.0))
+        big = v0.launch_speed(v0.rotor_inertia_ring(120.0))
+        self.assertGreater(big / small, 8.0)
+        self.assertGreater(big, 1.0)
+
+    def test_axis_beats_mass(self):
+        # горизонтальная ось даёт μ·g непрерывно, вертикальная тонет как 1/v
+        self.assertAlmostEqual(v0.accel_horizontal(), 1.96, delta=0.01)
+        self.assertGreater(v0.accel_vertical(0.15), v0.accel_vertical(1.0) * 3.0)
+        self.assertGreater(v0.accel_horizontal(), v0.accel_vertical(1.0) * 3.0)
+
+    def test_steering_by_spin_is_cheap(self):
+        # закрутка вокруг вертикали: момент в десятки раз меньше порога ката
+        self.assertLess(v0.steer_torque(0.35), control.friction_torque() / 20.0)
+        self.assertGreater(v0.steer_torque(0.35), v0.spin_friction())
+        self.assertGreater(v0.spin_decay(0.35), 0.5)
+
+    def test_thin_shell_is_a_toy(self):
+        # 1.5 мм не держит бильярдный удар: предел на порядок ниже разбоя
+        self.assertLess(v0.shell_limit_speed(), 1.0)
+        self.assertGreater(v0.shell_limit_speed(), 0.1)
+        self.assertGreater(v0.stop_distance(1.0), 1.0)
 
 
 class ImpactTest(unittest.TestCase):

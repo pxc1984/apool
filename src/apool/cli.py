@@ -2,7 +2,7 @@
 
     python -m apool report          — все расчёты таблицами
     python -m apool figure <path>   — чертёжный лист в SVG (компоновка)
-    python -m apool charts <path>   — лист характеристик в SVG (графики)
+    python -m apool charts <path>   — листы характеристик в SVG (графики, версия 0)
     python -m apool pdf <svg> <pdf> — SVG в PDF (нужен cairosvg)
 
 Ничего не считает само: только собирает модули в отчёт, чтобы цифры в
@@ -136,10 +136,13 @@ def main(argv):
         print(f"SVG: {path}")
         return 0
     if cmd == "charts":
-        from . import sheet2
+        from . import sheet2, sheet3
         path = rest[0] if rest else "fig/apool-charts.svg"
+        v0_path = path.replace("charts", "v0") if "charts" in path else "fig/apool-v0.svg"
         sheet2.write(path)
+        sheet3.write(v0_path)
         print(f"SVG: {path}")
+        print(f"SVG: {v0_path}")
         return 0
     if cmd == "pdf":
         src, dst = rest[0], rest[1]
