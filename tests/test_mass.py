@@ -425,5 +425,67 @@ class PendulumTest(unittest.TestCase):
             self.assertLess(mass.hang_free_speed_mps(s), mass.hold_limit_mps(s))
 
 
+class CorrectionGeometryTest(unittest.TestCase):
+    """Геометрия поправки выведена арифметикой модели, а не взята из Lean."""
+
+    def test_far_offset_is_six_fifths_of_radius(self):
+        for s in BOTH:
+            r = s.D_mm / 2.0
+            with self.subTest(article=s.key):
+                self.assertAlmostEqual(mass.far_offset_mm(s), 1.2 * r, places=9)
+                self.assertAlmostEqual(mass.far_offset_mm(s), 2 * r * 3.0 / 5.0,
+                                       places=9)
+                self.assertLess(mass.far_offset_mm(s), s.D_mm)
+        self.assertAlmostEqual(mass.far_offset_mm(P.POOL57), 34.29, places=6)
+        self.assertAlmostEqual(mass.far_offset_mm(P.PYR68), 40.8, places=6)
+
+    def test_offset_tolerance_is_derived_from_mouth(self):
+        def band(spec, window):
+            a = spec.corner_mouth_mm / 2.0 - (spec.D_mm / 2.0 if window else 0.0)
+            c = 12.0 * a / spec.table_L_mm
+            r = spec.D_mm / 2.0
+
+            def y(e):
+                return (-4.0 * e + 3.0 * math.sqrt(25.0 - e * e)) / 25.0
+
+            lo, hi = 2.0 * r * y(c), 2.0 * r * y(-c)
+            return (math.floor(lo * 100.0) / 100.0,
+                    math.ceil(hi * 100.0) / 100.0)
+
+        expected = {
+            P.POOL57.key: ((31.77, 36.71), (33.04, 35.52)),
+            P.PYR68.key: ((39.40, 42.17), (40.68, 40.92)),
+        }
+        for s in BOTH:
+            tol = mass.offset_tolerance_mm(s)
+            win = mass.offset_tolerance_mm(s, strict_window=True)
+            with self.subTest(article=s.key):
+                self.assertEqual(tol, band(s, False))
+                self.assertEqual(win, band(s, True))
+                self.assertEqual(tol, expected[s.key][0])
+                self.assertEqual(win, expected[s.key][1])
+                b = mass.far_offset_mm(s)
+                self.assertLess(tol[0], b)
+                self.assertLess(b, tol[1])
+                self.assertLessEqual(tol[0], win[0])
+                self.assertLessEqual(win[1], tol[1])
+
+    def test_speed_limit_follows_feasible_criterion(self):
+        for s in BOTH:
+            s_m, b_mm = mass.speed_limit_geometry(s)
+            with self.subTest(article=s.key):
+                self.assertAlmostEqual(s_m, s.table_L_mm / 3000.0, places=12)
+                self.assertAlmostEqual(b_mm, mass.far_offset_mm(s), places=12)
+                v = mass.speed_limit_mps(s)
+                self.assertAlmostEqual(
+                    v, math.sqrt(500.0 * mass.accel_mps2(s) * s_m ** 2 / b_mm),
+                    places=12)
+                # на границе критерий b ≤ 500·a·s²/v² обращается в равенство
+                cap = 500.0 * mass.accel_mps2(s) * s_m ** 2 / v ** 2
+                self.assertAlmostEqual(cap, b_mm, places=9)
+        self.assertAlmostEqual(mass.speed_limit_mps(P.PYR68), 3.040, places=3)
+        self.assertAlmostEqual(mass.speed_limit_mps(P.POOL57), 2.485, places=3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

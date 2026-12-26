@@ -35,12 +35,6 @@ make sim-test                     # cargo test --release в sim/
 cargo test --release --locked     # то же из корня (workspace)
 ```
 
-Lean — локально и по надобности, в CI его нет (кэш mathlib 7.8 ГБ, 18457 jobs):
-
-```bash
-make lean                          # lake build в lean/
-```
-
 ## Зависимости
 
 Источник истины — `pyproject.toml`. `uv.lock` и `requirements.txt` (пины с
