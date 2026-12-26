@@ -76,6 +76,7 @@ MAT_COLOR = {
     "BATT": "#5b4a7d",
     "MISC": "#6d5b4a",
     "MAG": "#8b2b2b",
+    "ELAST": "#3a3a3a",
 }
 
 # плотность -> материал (только для цвета; физика читает rho из mass.py)
@@ -1208,6 +1209,41 @@ RADIAL_SECTION_SVG_NAME = "apool-pyr68-radial-section.svg"
 RADIAL_PNG_NAME = "apool-pyr68-radial.png"
 RADIAL_SECTION_PNG_NAME = "apool-pyr68-radial-section.png"
 
+# Перекидка (итерация 17): тот же конвейер, свои имена и своя папка.  Файлы
+# `cad/radial/` и `cad/*.step` шарнира при этом не трогаются — имена не
+# пересекаются, и `make cad` сверяет их sha256 в манифестах.
+SPRING_MODEL = "apool-pyr68-spring"
+SPRING_STEP_NAME = "apool-pyr68-spring.step"
+SPRING_STL_NAME = "apool-pyr68-spring.stl"
+SPRING_SVG_NAME = "apool-pyr68-spring.svg"
+SPRING_SECTION_SVG_NAME = "apool-pyr68-spring-section.svg"
+SPRING_PNG_NAME = "apool-pyr68-spring.png"
+SPRING_SECTION_PNG_NAME = "apool-pyr68-spring-section.png"
+
+ARTEFACTS = {
+    RADIAL_KEY: {
+        "dir": "radial", "model": RADIAL_MODEL, "step": RADIAL_STEP_NAME,
+        "stl": RADIAL_STL_NAME, "svg": RADIAL_SVG_NAME,
+        "svg_section": RADIAL_SECTION_SVG_NAME, "png": RADIAL_PNG_NAME,
+        "png_section": RADIAL_SECTION_PNG_NAME,
+    },
+    "pyr68_spring": {
+        "dir": "spring", "model": SPRING_MODEL, "step": SPRING_STEP_NAME,
+        "stl": SPRING_STL_NAME, "svg": SPRING_SVG_NAME,
+        "svg_section": SPRING_SECTION_SVG_NAME, "png": SPRING_PNG_NAME,
+        "png_section": SPRING_SECTION_PNG_NAME,
+    },
+}
+
+
+def artefacts(spec=None):
+    """Имена и папка артефактов для артикула (`cad/radial/` или `cad/spring/`)."""
+    s = _radial_spec(spec)
+    if s.key not in ARTEFACTS:
+        raise KeyError("для артикула %r нет чертежа (есть %s)"
+                       % (s.key, ", ".join(sorted(ARTEFACTS))))
+    return ARTEFACTS[s.key]
+
 def _radial_spec(spec=None):
     """Артикул радиального хода: ключ, объект или None (по умолчанию он)."""
     if spec is None:
@@ -1534,6 +1570,41 @@ def _radial_parts(s):
             lo=x0, hi=x1, r1=_tube_r1(r2, sh.m_g, sh.rho, L), r2=r2,
             env=_xyz(sh)))
 
+    if "пинион m0.5 z18" in shapes:
+        out.extend(_rack_parts(s, shapes))
+    else:
+        out.extend(_toggle_parts(s, shapes))
+
+    # --- коробки: мотор, энкодер, батарея, плата, провод
+    for name, slug, mat, body, label in (
+            ("мотор N20 (радиальный)", "motor", "MOTOR", "stator", "мотор N20"),
+            ("энкодер AS5600 (радиальный)", "encoder", "MISC", "stator",
+             "энкодер AS5600"),
+            ("батарея 1S 200 мА·ч (радиальная)", "battery", "BATT", "stator",
+             "батарея 1S 200 мА·ч"),
+            ("плата ESP32-C3, IMU, DRV8833 (радиальная)", "pcb", "PCB", "stator",
+             "плата ESP32-C3"),
+            ("провод, разъём, клей, крепёж (радиальный)", "wiring", "MISC", "stator",
+             "провод и крепёж")):
+        sh = shapes[name]
+        box = _box_true(_xyz(sh), sh.m_g, sh.rho)
+        out.append(RadialBody(
+            slug=slug, name=label, src=sh.name, body=body, kind="box", mat=mat,
+            rho=sh.rho, m_budget_g=sh.m_g, axis=sh.axis,
+            a0=box[0][0], a1=box[0][1], b0=box[1][0], b1=box[1][1],
+            lo=box[2][0], hi=box[2][1], env=_xyz(sh)))
+    return out
+
+
+def _rack_parts(s, shapes):
+    """Рейка, пинион, детент и две пружины возврата (артикул pyr68_radial).
+
+    Вынесено из `_radial_parts` без изменений, чтобы перекидка (итерация 17)
+    могла заменить этот узел своим, а тела радиального артикула остались
+    байт-в-байт теми же: `make cad` сверяет sha256 в `cad/radial/manifest.json`.
+    """
+    out = []
+
     # --- магнит детента: кольцо на оси x, стенка из массы
     sh = shapes["магнит детента"]
     (x0, x1), _, _ = _xyz(sh)
@@ -1574,24 +1645,6 @@ def _radial_parts(s):
         axis="x", lo=x0, hi=x1, a0=z0, a1=z1, b0=y0, b1=y1,
         teeth=teeth, module=module, vol=vol, env=_xyz(sh)))
 
-    # --- коробки: мотор, энкодер, батарея, плата, провод
-    for name, slug, mat, body, label in (
-            ("мотор N20 (радиальный)", "motor", "MOTOR", "stator", "мотор N20"),
-            ("энкодер AS5600 (радиальный)", "encoder", "MISC", "stator",
-             "энкодер AS5600"),
-            ("батарея 1S 200 мА·ч (радиальная)", "battery", "BATT", "stator",
-             "батарея 1S 200 мА·ч"),
-            ("плата ESP32-C3, IMU, DRV8833 (радиальная)", "pcb", "PCB", "stator",
-             "плата ESP32-C3"),
-            ("провод, разъём, клей, крепёж (радиальный)", "wiring", "MISC", "stator",
-             "провод и крепёж")):
-        sh = shapes[name]
-        box = _box_true(_xyz(sh), sh.m_g, sh.rho)
-        out.append(RadialBody(
-            slug=slug, name=label, src=sh.name, body=body, kind="box", mat=mat,
-            rho=sh.rho, m_budget_g=sh.m_g, axis=sh.axis,
-            a0=box[0][0], a1=box[0][1], b0=box[1][0], b1=box[1][1],
-            lo=box[2][0], hi=box[2][1], env=_xyz(sh)))
     return out
 
 
@@ -1619,6 +1672,89 @@ def _spring_bodies(s, sh):
             m_budget_g=each, axis="x", lo=x0, hi=x1, a0=zc, b0=y,
             coils=coils, r_wire=r_w, r_mean=r_mean, r_out=r_mean + r_w,
             vol=coils * 2.0 * math.pi ** 2 * r_mean * r_w * r_w, env=_xyz(sh)))
+    return out
+
+
+def _toggle_parts(s, shapes):
+    """Узел перекидки: коромысло, собачка, пружины, соленоид, упор, гаситель, шайбы.
+
+    Все тела mass-true: габарит из `mass.shapes()` (он же проверяется на
+    попадание в полость), а масса — из объёма и плотности бюджета.  Поэтому
+    сумма CAD сходится с `params.py` не «примерно», а в окно 0.5 г.
+
+    Что в чертеже УСЛОВНО:
+    * виток пружины нарисован тором постоянного радиуса провода — реальная
+      пружина сжатия имеет поджатые концы, и на 9.4 мм хода её сила не строго
+      линейна (в модели — линейная `toggle_k_n_per_mm`);
+    * соленоид — труба Ø8 без катушки, ярма и плунжера: плунжер ходит внутрь и
+      в чертёж не выведен, потому что его ход задаёт защёлка, а не бюджет масс;
+    * эластомер упора — кольцо 2×Ø12 сплошным телом: профиль канавки и посадка
+      в упор не заданы;
+    * коромысло и собачка — бруски по габариту бюджета (4×7×2 и 5.5×4×2):
+      ось качания, цапфы и пружина собачки в бюджет не входят.
+    """
+    out = []
+
+    # --- бруски: коромысло и собачка (масса = объём × плотность, совпадает)
+    for name, slug, label, body in (
+            ("коромысло перекидное", "lever", "коромысло перекидное", "stator"),
+            ("защёлка-собачка", "sear", "защёлка-собачка", "stator")):
+        sh = shapes[name]
+        (x0, x1), (y0, y1), (z0, z1) = _xyz(sh)
+        out.append(RadialBody(
+            slug=slug, name=label, src=sh.name, body=body, kind="box", mat="STEEL",
+            rho=sh.rho, m_budget_g=sh.m_g, axis="x",
+            a0=x0, a1=x1, b0=y0, b1=y1, lo=z0, hi=z1, env=_xyz(sh)))
+
+    # --- две пружины перекидки: витки-торы вдоль x, провод из массы
+    springs = [shapes["пружина перекидная #1"], shapes["пружина перекидная #2"]]
+    coils = int(P.RADIAL_SPRING_TURNS)
+    for k, sh in enumerate(springs):
+        (x0, x1), _, (z0, z1) = _xyz(sh)
+        yc = 0.5 * (sh.a0 + sh.a1)          # у rect на оси x: a — y, b — z
+        zc = 0.5 * (sh.b0 + sh.b1)
+        each = sh.m_g
+        coil_od = min(sh.b1 - sh.b0, z1 - z0)
+        r_w = _spring_wire_r(coil_od, coils, each, sh.rho, x1 - x0)
+        r_mean = coil_od / 2.0 - r_w
+        out.append(RadialBody(
+            slug="spring-toggle-%d" % (k + 1),
+            name="пружина перекидки %d (витков %d)" % (k + 1, coils),
+            src=sh.name, body="stator", kind="spring", mat="STEEL", rho=sh.rho,
+            m_budget_g=each, axis="x", lo=x0, hi=x1, a0=zc, b0=yc,
+            coils=coils, r_wire=r_w, r_mean=r_mean, r_out=r_mean + r_w,
+            vol=coils * 2.0 * math.pi ** 2 * r_mean * r_w * r_w, env=_xyz(sh)))
+
+    # --- соленоид: труба Ø8 вдоль z, стенка из массы (катушка + гильза)
+    sh = shapes["соленоид Ø8×11"]
+    _, _, (z0, z1) = _xyz(sh)
+    out.append(RadialBody(
+        slug="solenoid", name="соленоид Ø8×11", src=sh.name, body="stator",
+        kind="tube", mat="MISC", rho=sh.rho, m_budget_g=sh.m_g, axis="z",
+        lo=z0, hi=z1, r1=_tube_r1(sh.r2, sh.m_g, sh.rho, z1 - z0), r2=sh.r2,
+        env=_xyz(sh)))
+
+    # --- упор и гаситель: кольца на оси x, стенка = бюджет (r1 задан каналом)
+    for name, slug, label, mat in (
+            ("эластомер упора", "bumper", "эластомер упора Ø12", "ELAST"),
+            ("упор жёсткий Al", "stop", "упор жёсткий Al", "Al")):
+        sh = shapes[name]
+        (x0, x1), _, _ = _xyz(sh)
+        out.append(RadialBody(
+            slug=slug, name=label, src=sh.name, body="stator", kind="tube",
+            mat=mat, rho=sh.rho, m_budget_g=sh.m_g, axis="x", lo=x0, hi=x1,
+            r1=sh.r1, r2=sh.r2, env=_xyz(sh)))
+
+    # --- балансировочные шайбы: кольца на полюсах −x и −z
+    for name, slug, axis in (
+            ("шайба балансировочная (задний полюс)", "washer-rear", "x"),
+            ("шайба балансировочная (нижний полюс)", "washer-bottom", "z")):
+        sh = shapes[name]
+        lo_hi = _xyz(sh)[0] if axis == "x" else _xyz(sh)[2]
+        out.append(RadialBody(
+            slug=slug, name=name.replace("шайба балансировочная", "шайба"), src=sh.name,
+            body="stator", kind="tube", mat="STEEL", rho=sh.rho, m_budget_g=sh.m_g,
+            axis=axis, lo=lo_hi[0], hi=lo_hi[1], r1=sh.r1, r2=sh.r2, env=_xyz(sh)))
     return out
 
 
@@ -1716,7 +1852,7 @@ def radial_model(spec=None):
     bs = radial_bodies(s)
     total = math.fsum(b.mass_g() for b in bs)
     return {
-        "model": RADIAL_MODEL,
+        "model": artefacts(s)["model"],
         "spec": s.key,
         "rev": P.REV,
         "date": P.DATE,
@@ -1915,20 +2051,22 @@ def _radial_printable_shell(s, ocp):
     return Cut(sh, ring).Shape()
 
 
-def _write_all_radial_step(out, step_dir, shapes, names, ocp):
-    """STEP радиальной сборки и по деталям — за один форк."""
-    _rebuild_assembly_step(os.path.join(out, RADIAL_STEP_NAME), shapes, names,
-                           ocp, model=RADIAL_MODEL, strict=False)
+def _write_all_radial_step(out, step_dir, shapes, names, ocp,
+                           step_name=RADIAL_STEP_NAME, model=RADIAL_MODEL):
+    """STEP сборки артикула и по деталям — за один форк."""
+    _rebuild_assembly_step(os.path.join(out, step_name), shapes, names,
+                           ocp, model=model, strict=False)
     for (b, sh), name in zip(shapes, names):
         _write_step(os.path.join(step_dir, "%s.step" % b.slug), [sh], [name],
-                    ocp, model=RADIAL_MODEL, strict=False)
+                    ocp, model=model, strict=False)
 
 
 def _radial_mesh_and_render(shell, shapes, ocp, scratch, stl, svg, svg_sec,
-                            png, png_sec):
-    """STL печатаемой оболочки + два SVG/PNG радиальной сборки."""
+                            png, png_sec, title="apool pyr68_radial",
+                            model=RADIAL_MODEL):
+    """STL печатаемой оболочки + два SVG/PNG сборки (артикул задан `title`)."""
     tris = _triangles(shell, 0.35, ocp)
-    _write_binary_stl(stl, tris, model=RADIAL_MODEL)
+    _write_binary_stl(stl, tris, model=model)
     meshes, cut = [], []
     for b, sh in shapes:
         # у пружины тор Ø1.4: при angular 0.35 OCC даёт 2592 треугольника на
@@ -1943,9 +2081,9 @@ def _radial_mesh_and_render(shell, shapes, ocp, scratch, stl, svg, svg_sec,
             meshes.append((t, color, 1.0))
         cut.append((_triangles(_cut_half(sh, ocp), 0.35, ocp, ang), color))
     _svg(svg, meshes, 35.0, 22.0,
-         "apool pyr68_radial: сборка, оболочка полупрозрачна")
+         "%s: сборка, оболочка полупрозрачна" % title)
     _svg(svg_sec, cut, 90.0, 0.0,
-         "apool pyr68_radial: разрез по оси x (плоскость y=0)")
+         "%s: разрез по оси x (плоскость y=0)" % title)
     _png(svg, png)
     _png(svg_sec, png_sec)
     return _triangle_count(stl)
@@ -2056,7 +2194,8 @@ def stl_stats(stl_path):
 def build_radial(spec=None, out="cad", verbose=True):
     """Собрать радиальную модель, экспортировать STEP/STL/SVG/PNG, записать инварианты."""
     s = _radial_spec(spec)
-    rd = os.path.join(out, "radial")
+    art = artefacts(s)
+    rd = os.path.join(out, art["dir"])
     step_dir = os.path.join(rd, "step")
     os.makedirs(step_dir, exist_ok=True)
     ocp = _ocp()
@@ -2085,20 +2224,22 @@ def build_radial(spec=None, out="cad", verbose=True):
         shapes.append((b, sh))
 
     names = ["%s (%s)" % (b.name, b.slug) for b, _ in shapes]
-    _silent(_write_all_radial_step, rd, step_dir, shapes, names, ocp)
+    _silent(_write_all_radial_step, rd, step_dir, shapes, names, ocp,
+            art["step"], art["model"])
     for b in bs:
         p = os.path.join(step_dir, "%s.step" % b.slug)
         if not os.path.exists(p) or os.path.getsize(p) < 1000:
             raise RuntimeError("STEP детали %s не создан" % b.slug)
 
     shell = _radial_printable_shell(s, ocp)
-    stl = os.path.join(rd, RADIAL_STL_NAME)
-    svg = os.path.join(rd, RADIAL_SVG_NAME)
-    svg_sec = os.path.join(rd, RADIAL_SECTION_SVG_NAME)
-    png = os.path.join(rd, RADIAL_PNG_NAME)
-    png_sec = os.path.join(rd, RADIAL_SECTION_PNG_NAME)
+    stl = os.path.join(rd, art["stl"])
+    svg = os.path.join(rd, art["svg"])
+    svg_sec = os.path.join(rd, art["svg_section"])
+    png = os.path.join(rd, art["png"])
+    png_sec = os.path.join(rd, art["png_section"])
     _silent(_radial_mesh_and_render, shell, shapes, ocp, _scratch(),
-            stl, svg, svg_sec, png, png_sec)
+            stl, svg, svg_sec, png, png_sec, title="apool %s" % s.key,
+            model=art["model"])
     stats = stl_stats(stl)
     if stats["open_edges"] or stats["degenerate"]:
         raise RuntimeError("STL не замкнут/вырожден: %r" % (stats,))
@@ -2129,10 +2270,10 @@ def build_radial(spec=None, out="cad", verbose=True):
     for d, (b, sh) in zip(doc["bodies"], shapes):
         d["volume_kernel_mm3"] = round(_volume_mm3(sh, ocp), 3)
 
-    files = {RADIAL_STEP_NAME: os.path.join(rd, RADIAL_STEP_NAME),
-             RADIAL_STL_NAME: stl, RADIAL_SVG_NAME: svg,
-             RADIAL_SECTION_SVG_NAME: svg_sec, RADIAL_PNG_NAME: png,
-             RADIAL_SECTION_PNG_NAME: png_sec}
+    files = {art["step"]: os.path.join(rd, art["step"]),
+             art["stl"]: stl, art["svg"]: svg,
+             art["svg_section"]: svg_sec, art["png"]: png,
+             art["png_section"]: png_sec}
     for b in bs:
         rel = os.path.join("step", "%s.step" % b.slug)
         files[rel] = os.path.join(step_dir, "%s.step" % b.slug)
@@ -2178,15 +2319,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="3D-модель apool: сборка и экспорт")
     ap.add_argument("--out", default="cad")
     ap.add_argument("--spec", default=DEFAULT_SPEC,
-                    help="артикул: pyr68 (шарнир) | pyr68_radial (радиальный ход)")
+                    help="артикул: pyr68 (шарнир) | pyr68_radial | pyr68_spring")
     args = ap.parse_args(argv)
-    if args.spec == RADIAL_KEY:
-        # радиальная модель пишет в cad/radial/: файлы шарнира не трогаются
+    if args.spec in ARTEFACTS:
+        # радиальные артикулы пишут в cad/radial/ и cad/spring/: файлы шарнира
+        # не трогаются, имена не пересекаются
         build_radial(args.spec, args.out)
     else:
         if args.spec != DEFAULT_SPEC:
-            raise SystemExit("для %r модель не собрана (есть %r и %r)"
-                             % (args.spec, DEFAULT_SPEC, RADIAL_KEY))
+            raise SystemExit("для %r модель не собрана (есть %s)"
+                             % (args.spec, ", ".join([DEFAULT_SPEC] + sorted(ARTEFACTS))))
         build(args.spec, args.out)
     return 0
 
