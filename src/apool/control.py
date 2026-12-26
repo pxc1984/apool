@@ -76,6 +76,67 @@ def pulse_energy_j(distance_m):
     return 0.5 * ball_inertia() * w ** 2
 
 
+def omega_clean():
+    """Раскрутка, при которой шар ещё катится ровно."""
+    return P.OMEGA_CLEAN_RPM * 2.0 * math.pi / 60.0
+
+
+def omega_burst():
+    """Предел по подшипникам: момент есть, но шар начинает «гулять»."""
+    return P.OMEGA_BURST_RPM * 2.0 * math.pi / 60.0
+
+
+def max_delta_v(omega=None):
+    """Предельное изменение скорости шара за один сброс.
+
+    Ограничение не в моторе, а в гироскопии: если маховик крутится сильно
+    быстрее нужного, его собственный момент начинает двигать шар в сторону
+    сильнее, чем мы им управляем.
+    """
+    l_wheel = rotor_inertia() * (omega_clean() if omega is None else omega)
+    return l_wheel * outer_r() / ball_inertia()
+
+
+def lateral_capacity(v=None, span=None):
+    """Какую боковую ошибку шар может исправить на остатке пути.
+
+    Ключевая формула, которой не было в первой редакции модели:
+    поправка d получается из бокового приращения скорости как d = s·Δv⊥/v.
+    Чем медленнее катится шар и чем дальше цель — тем больше рычаг.
+    """
+    v = P.NOMINAL_ROLL if v is None else v
+    span = P.TARGET_SPAN_M if span is None else span
+    return max_delta_v() * span / v
+
+
+def lateral_table(v=None, span=None):
+    """Строки отчёта: (поправка см, нужное Δv⊥, ΔL, об/мин, импульс мс)."""
+    v = P.NOMINAL_ROLL if v is None else v
+    span = P.TARGET_SPAN_M if span is None else span
+    out = []
+    for cm in P.TARGETS_CM:
+        d = cm / 100.0
+        dv = d * v / span
+        l = ball_inertia() * dv / outer_r()
+        out.append((cm, dv, l, l / rotor_inertia() * 60.0 / (2.0 * math.pi),
+                    l / P.TAU_DUMP * 1000.0))
+    return out
+
+
+def range_change(v, dv):
+    """Как сдвинется точка остановки битка от приращения скорости.
+
+    Сопротивление качению мало, поэтому даже 0.05 м/с стоят десятки сантиметров
+    дальности — на этом и держится игра по позиции.
+    """
+    return ((v + dv) ** 2 - v ** 2) / (2.0 * P.ROLL_DECEL)
+
+
+def stop_speed():
+    """До какой скорости шар может погасить себя полностью одним сбросом."""
+    return max_delta_v()
+
+
 def table():
     """Строки для печати/отчёта: (цель см, v, ΔL, об/мин, сброс мс, дрейф °)."""
     out = []

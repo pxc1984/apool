@@ -37,19 +37,37 @@ def report():
         f"(неувязка {ball.closure_error():+.6f} г)")
     add("")
 
+    add("ВОЗМОЖНОСТИ (боковая поправка на остатке пути %.1f м при %.1f м/с)"
+        % (P.TARGET_SPAN_M, P.NOMINAL_ROLL))
+    add(fmt_row(["поправка", "Δv⊥, м/с", "ΔL, кг·м²/с", "маховик", "импульс"],
+                [9, 9, 12, 11, 9]))
+    for cm, dv, l, rpm, tms in control.lateral_table():
+        add(fmt_row([f"{cm:.0f} см", f"{dv:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин",
+                     f"{tms:.1f} мс"], [9, 9, 12, 11, 9]))
+    add(f"  предел чистого режима: Δv {control.max_delta_v():.3f} м/с "
+        f"({P.OMEGA_CLEAN_RPM} об/мин) -> боковая поправка {control.lateral_capacity()*100:.0f} см")
+    add(f"  предел по подшипникам: {P.OMEGA_BURST_RPM} об/мин -> "
+        f"Δv {control.max_delta_v(control.omega_burst()):.3f} м/с, но с уводом")
+    add(f"  дальность битка при 1 м/с: +{abs(control.range_change(1.0, control.max_delta_v()))*100:.0f} / "
+        f"-{abs(control.range_change(1.0, -control.max_delta_v()))*100:.0f} см")
+    add(f"  гасит себя полностью при v < {control.stop_speed():.2f} м/с")
+    add("")
+
     add("ПРИВОД")
     add(f"  I маховика {ball.rotor_inertia():.3e} кг·м²")
     add(f"  порог трения сукна {control.friction_torque()*1000:.2f} мН·м")
     add(f"  пиковый момент сброса {P.TAU_DUMP*1000:.0f} мН·м")
     add("")
+    add("СДВИГ СО СТОЯНКИ (отдельный трюк: шар трогается с места сам)")
     add(fmt_row(["цель", "v, м/с", "ΔL, кг·м²/с", "маховик", "сброс", "дрейф"],
                 [6, 8, 12, 11, 9, 7]))
     for cm, v, l, rpm, tms, drift in control.table():
         add(fmt_row([f"{cm:.0f} см", f"{v:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин",
                      f"{tms:.1f} мс", f"{drift:.1f}°"], [6, 8, 12, 11, 9, 7]))
     add(f"  раскрутка до 600 об/мин без сдвига шара: {control.windup_time(600)*1000:.0f} мс")
-    add(f"  гиро-паразит при кате 1 м/с: {control.gyro_parasite(1.0)*1000:.1f} мН·м "
-        f"(порог {control.friction_torque()*1000:.1f})")
+    add(f"  гиро-паразит на пределе чистого режима: "
+        f"{35.0*ball.rotor_inertia()*control.omega_clean()*1000:.1f} мН·м "
+        f"(порог трения {control.friction_torque()*1000:.1f})")
     add(f"  энергия импульса на 3 см: {control.pulse_energy_j(0.03)*1000:.2f} мДж")
     add("")
 

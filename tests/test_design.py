@@ -90,6 +90,39 @@ class ControlTest(unittest.TestCase):
         self.assertAlmostEqual(rpm, 430.0, delta=40.0)
         self.assertAlmostEqual(control.dump_time(d) * 1000, 3.0, delta=0.6)
 
+    def test_lateral_authority(self):
+        # на остатке 1 м при 1 м/с шар обязан уметь хотя бы 10 см в сторону
+        cap = control.lateral_capacity()
+        self.assertGreater(cap, 0.10)
+        self.assertLess(cap, 0.25)
+
+    def test_small_correction_is_cheap(self):
+        # типичная ошибка прицела не должна выедать бюджет
+        rows = {cm: rpm for cm, _, _, rpm, _ in control.lateral_table()}
+        self.assertLess(rows[3.0], 0.25 * P.OMEGA_CLEAN_RPM)
+
+    def test_lateral_table_monotonic(self):
+        prev = 0.0
+        for cm, dv, l, rpm, tms in control.lateral_table():
+            self.assertGreater(dv, prev)
+            self.assertGreater(rpm, 0.0)
+            self.assertLess(tms, control.revolution_period(P.NOMINAL_ROLL) * 1000 / 4.0)
+            prev = dv
+
+    def test_range_change_is_metres(self):
+        # 0.14 м/с приращения при 1 м/с стоят около метра дальности
+        self.assertAlmostEqual(control.range_change(1.0, control.max_delta_v()), 1.0, delta=0.15)
+
+    def test_can_stop_only_slow_ball(self):
+        self.assertLess(control.stop_speed(), 0.25)
+        self.assertGreater(control.stop_speed(), 0.05)
+
+    def test_gyro_limit_consistency(self):
+        # на границе чистого режима паразит равен порогу трения — это не совпадение,
+        # а определение режима
+        l_wheel = ball.rotor_inertia() * control.omega_clean()
+        self.assertAlmostEqual(35.0 * l_wheel, control.friction_torque(), delta=0.002)
+
     def test_spin_to_roll_efficiency(self):
         # доля энергии спина, уходящая в кат (остальное — проскальзывание)
         v = control.rolling_speed(0.3)

@@ -209,14 +209,14 @@ def spec_table():
 
 
 def drive_table():
-    cols = [("цель", 0.14, "start"), ("v, м/с", 0.2, "end"), ("ΔL, кг·м²/с", 0.28, "end"),
-            ("маховик", 0.26, "end"), ("сброс", 0.22, "end")]
+    cols = [("поправка", 0.16, "start"), ("Δv⊥, м/с", 0.2, "end"), ("маховик", 0.26, "end"),
+            ("импульс", 0.18, "end"), ("ΔL, кг·м²/с", 0.2, "end")]
     rows = []
-    for cm, v, l, rpm, tms, drift in control.table():
-        rows.append((f"{cm:.0f} см", f"{v:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин", f"{tms:.1f} мс"))
+    for cm, dv, l, rpm, tms in control.lateral_table():
+        rows.append((f"{cm:.0f} см", f"{dv:.3f}", f"{rpm:.0f} об/мин", f"{tms:.1f} мс", f"{l:.2e}"))
     return _table(6.0, 157.0, 184.0, cols, rows, row_h=4.0, head_h=4.4, size=1.95,
-                  title="БЮДЖЕТ КОРРЕКЦИИ (сброс %.0f мН·м, I шара = %.0f%% от сплошного)"
-                        % (P.TAU_DUMP * 1000, ball.inertia_ratio() * 100))
+                  title="БОКОВАЯ ПОПРАВКА: остаток пути %.1f м, кат %.1f м/с, предел чисто %.0f см"
+                        % (P.TARGET_SPAN_M, P.NOMINAL_ROLL, control.lateral_capacity() * 100))
 
 
 def impact_table():
@@ -248,15 +248,17 @@ def summary_table():
     rows = [
         ("момент инерции", f"{ball.inertia_ratio()*100:.0f}% от сплошного шара"),
         ("масса / диаметр", f"{P.BALL_M:.1f} г / {P.BALL_D:.2f} мм"),
+        ("боковая поправка", f"{control.lateral_capacity()*100:.0f} см на 1 м пути"),
+        ("дальность при 1 м/с", f"+{abs(control.range_change(1.0, control.max_delta_v()))*100:.0f} / "
+                               f"-{abs(control.range_change(1.0, -control.max_delta_v()))*100:.0f} см"),
         ("порог трения сукна", f"{control.friction_torque()*1000:.1f} мН·м"),
-        ("раскрутка 600 об/мин", f"{control.windup_time(600)*1000:.0f} мс"),
-        ("гиро-паразит при 1 м/с", f"{control.gyro_parasite(1.0)*1000:.1f} мН·м"),
+        ("чистый режим маховика", f"{P.OMEGA_CLEAN_RPM} об/мин"),
+        ("раскрутка до него", f"{control.windup_time(P.OMEGA_CLEAN_RPM)*1000:.0f} мс"),
         ("энергия цикла", f"{control.pulse_energy_j(0.03)*1000:.2f} мДж"),
-        ("батарея 2×40 мА·ч", f"> {0.040*3.7*3600/(control.pulse_energy_j(0.03)*20):.0f} циклов"),
         ("оборот шара при 1 м/с", f"{control.revolution_period(1.0)*1000:.0f} мс"),
     ]
     return _table(192.0, 82.0, 97.0, [("", 0.52, "start"), ("", 0.48, "end")],
-                  [(k, v) for k, v in rows], row_h=4.0, head_h=1.2, size=1.95,
+                  [(k, v) for k, v in rows], row_h=3.7, head_h=1.2, size=1.9,
                   title="ЧТО СХОДИТСЯ")
 
 
