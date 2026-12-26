@@ -1,0 +1,4 @@
+# CAD-зависимости: только для явной цели make cad.
+# OCP (Open CASCADE) — B-rep ядро, даёт STEP; колесо 65 МБ, ставится за ~15 с.
+cadquery-ocp==8.0.1.1.0
+cairosvg==2.9.1
