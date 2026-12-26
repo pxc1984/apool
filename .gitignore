@@ -6,6 +6,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+# метаданные editable-установки: их пишут `uv sync` и `pip install -e .`
+*.egg-info/
 
 # в fig/ артефакты коммитятся осознанно — исключений нет
 
@@ -13,5 +15,8 @@ __pycache__/
 lean/.lake/
 lean/build/
 
-# Rust: цель сборки симуляции — гигабайты, в git не идёт; results.md — идёт
+# Rust: цель сборки симуляции — гигабайты, в git не идёт; results.md — идёт.
+# Крейты собираются из корня workspace, поэтому target/ появляется в корне;
+# sim/target/ остаётся на случай сборки из каталога старой версии cargo.
 sim/target/
+/target/

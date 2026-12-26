@@ -6,18 +6,28 @@
 #   make fig        чертёж fig/apool-layout.svg и листы графиков (charts, v0)
 #   make pdf        PDF чертежа (A4, вектор) из SVG
 #   make verify     пересобрать с нуля и проверить, что артефакты не разъехались
+#   make verify-svg  то же только для SVG (не зависит от версии cairo — это и гоняет CI)
+#   make verify-pdf  то же только для PDF (байт-в-байт зависит от libcairo/шрифтов)
+#   make lock       пересобрать лок-файлы (uv.lock + requirements.txt), нужен uv
 #   make sim        прогон физической симуляции (rapier3d, Rust) — отдельно, не в all
 #   make sim-test   тесты симуляции
 #   make clean      убрать сборку и venv
 #
 # Артефакты в fig/ коммитятся: чертёж — часть проекта, а не мусор сборки.
 # Ничего не правится в fig/ руками: правишь params.py, пересобираешь.
+#
+# Окружение. Рекомендуемый путь — uv (см. README):
+#   uv venv && uv sync --extra fig
+# Тогда make видит готовый .venv и только доставляет зависимости по лок-файлу.
+# Без uv make тоже работает: $(PYTHON) -m venv + pip по тому же requirements.txt.
+# Расчёты при этом остаются на stdlib: PYTHONPATH=src работает без venv вообще.
 
 SHELL   := /bin/bash
 PYTHON  ?= python3
 VENV    := .venv
 PY      := $(VENV)/bin/python
 PIP     := $(VENV)/bin/pip
+DEPS    := $(VENV)/.apool-deps
 
 SRC     := src
 export PYTHONPATH := $(SRC)
@@ -35,58 +45,105 @@ REPORT  := build/report.txt
 MODULES := $(wildcard $(SRC)/apool/*.py)
 TESTS   := $(wildcard tests/*.py)
 
-.PHONY: all venv report fig pdf test verify clean distclean help doc lean sim sim-test
+.PHONY: all venv deps lock report fig pdf test verify verify-svg verify-pdf clean distclean help doc lean sim sim-test
 
 all: report test fig pdf
 
 # --- окружение -----------------------------------------------------------------
-venv: $(VENV)/bin/python
+# Две дороги к одному набору пинов:
+#   uv venv && uv sync --extra fig   (рекомендуется, см. README)
+#   make venv                        (без uv: python3 -m venv + pip)
+# Зависимости доставляются один раз на requirements.txt — метка в .venv.
+venv: deps
 
-$(VENV)/bin/python: requirements.txt
-	$(PYTHON) -m venv $(VENV)
-	$(PIP) -q install --disable-pip-version-check -r requirements.txt
-	@touch $(VENV)/bin/python
+deps: $(DEPS)
+
+$(DEPS): requirements.txt | $(VENV)/bin/python
+	@if [ -x $(PIP) ]; then \
+		$(PIP) -q install --disable-pip-version-check -r requirements.txt; \
+	elif command -v uv >/dev/null; then \
+		uv pip install -q --python $(PY) -r requirements.txt; \
+	else \
+		echo "в $(VENV) нет pip, а uv не установлен: поставь окружение через"; \
+		echo "  uv venv && uv sync --extra fig     либо     pip install -e '.[fig]'"; \
+		exit 1; \
+	fi
+	@mkdir -p $(dir $@) && touch $@
+
+# venv создаётся только если его нет или он сломан: uv уже мог создать .venv
+# (тогда pip в нём может отсутствовать — это нормально, см. $(DEPS)).
+# Проверка внутри рецепта, а не только по дате: `make -B` (так работает verify)
+# не должен сносить живое окружение под работающими артефактами.
+$(VENV)/bin/python:
+	@if [ ! -x $@ ] || ! $@ -c 'import encodings' 2>/dev/null; then \
+		echo "venv: пересобираю $(VENV)"; \
+		rm -rf $(VENV); $(PYTHON) -m venv $(VENV); \
+	fi
+
+# --- лок-файлы -----------------------------------------------------------------
+# Единственный источник зависимостей — pyproject.toml. Из него uv делает uv.lock
+# (полное дерево, все платформы), а из лока — requirements.txt с хешами для pip и
+# для $(DEPS). Руками эти два файла не правятся: `make lock` перегенерирует оба.
+# Требует uv (и сети) — поэтому не входит ни в all, ни в verify.
+lock:
+	uv lock
+	uv export --format requirements-txt --no-emit-project --extra fig --locked -o requirements.txt
 
 # --- расчёты -------------------------------------------------------------------
 report: $(REPORT)
 
-$(REPORT): $(MODULES) | $(VENV)/bin/python
+$(REPORT): $(MODULES) | $(DEPS)
 	@mkdir -p build
 	$(PY) -m apool.cli report | tee $@
 
 # --- чертёж и PDF --------------------------------------------------------------
 fig: $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG)
 
-$(FIG_SVG): $(MODULES) | $(VENV)/bin/python
+$(FIG_SVG): $(MODULES) | $(DEPS)
 	@mkdir -p fig
 	$(PY) -m apool.cli figure $@
 
-$(CHR_SVG) $(V0_SVG) $(MASS_SVG): $(MODULES) | $(VENV)/bin/python
+$(CHR_SVG) $(V0_SVG) $(MASS_SVG): $(MODULES) | $(DEPS)
 	@mkdir -p fig
 	$(PY) -m apool.cli charts $(CHR_SVG)
 
 pdf: $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF)
 
-$(FIG_PDF): $(FIG_SVG) | $(VENV)/bin/python
+$(FIG_PDF): $(FIG_SVG) | $(DEPS)
 	$(PY) -m apool.cli pdf $(FIG_SVG) $@
 
-$(CHR_PDF) $(V0_PDF) $(MASS_PDF): $(CHR_SVG) $(V0_SVG) $(MASS_SVG) | $(VENV)/bin/python
+$(CHR_PDF) $(V0_PDF) $(MASS_PDF): $(CHR_SVG) $(V0_SVG) $(MASS_SVG) | $(DEPS)
 	$(PY) -m apool.cli pdf $(CHR_SVG) $(CHR_PDF)
 	$(PY) -m apool.cli pdf $(V0_SVG) $(V0_PDF)
 	$(PY) -m apool.cli pdf $(MASS_SVG) $(MASS_PDF)
 
 # --- тесты ---------------------------------------------------------------------
-test: | $(VENV)/bin/python
+test: | $(DEPS)
 	$(PY) -m unittest discover -s tests -p 'test_*.py'
 
 # --- воспроизводимость ---------------------------------------------------------
 # Пересобираем всё принудительно и смотрим, изменились ли закоммиченные артефакты.
-verify:
-	$(MAKE) --no-print-directory -B fig pdf
-	@if git diff --quiet -- $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF); then \
-		echo "verify: артефакты совпадают с исходниками"; \
+#
+# Разделено на два шага намеренно: SVG целиком наш (текст, который печатает наш же
+# код), а PDF делает libcairo через cairosvg и встраивает шрифты — его байты зависят
+# от версии libcairo/fontconfig в системе, хотя код не менялся. Поэтому CI гоняет
+# verify-svg строго, а verify-pdf — как сигнал (см. .github/workflows/ci.yml).
+verify: verify-svg verify-pdf
+
+verify-svg:
+	$(MAKE) --no-print-directory -B $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG)
+	@if git diff --quiet -- $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG); then \
+		echo "verify-svg: SVG совпадают с исходниками"; \
 	else \
-		echo "verify: артефакты разъехались с исходниками (см. git diff)"; exit 1; \
+		echo "verify-svg: SVG разъехались с исходниками (см. git diff)"; exit 1; \
+	fi
+
+verify-pdf:
+	$(MAKE) --no-print-directory -B $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF)
+	@if git diff --quiet -- $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF); then \
+		echo "verify-pdf: PDF совпадают с исходниками"; \
+	else \
+		echo "verify-pdf: PDF разъехались (другая libcairo/шрифты или устаревший артефакт)"; exit 1; \
 	fi
 
 # --- динамика (rapier3d, Rust) ---------------------------------------------------
@@ -122,7 +179,7 @@ lean:
 clean:
 	rm -rf build
 	find $(SRC) tests -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
-	rm -rf sim/target
+	rm -rf sim/target target
 
 distclean: clean
 	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)

@@ -187,6 +187,16 @@ b_треб = 40.8 мм при допуске [39.40, 42.17] мм; предел �
 
 ## Сборка
 
+Окружение ставится по `pyproject.toml` (`uv.lock` фиксирует полное дерево):
+
+```bash
+uv venv && uv sync --extra fig     # рекомендуемый путь
+# без uv:  python3 -m venv .venv && make venv
+```
+
+Пакет ставится и как обычный: `pip install -e '.[fig]'` (расчёты без венва —
+`PYTHONPATH=src`, см. ниже). Цели сборки:
+
 ```bash
 make            # отчёт + тесты + чертежи + PDF
 make test       # только проверки модели
@@ -194,6 +204,10 @@ make report     # все расчёты в консоль и build/report.txt
 make fig pdf    # артефакты в fig/
 make verify     # пересобрать с нуля и сверить с закоммиченными артефактами
 ```
+
+`make` работает и без uv: `.venv` создаётся через `python3 -m venv`, зависимости
+доставляются по `requirements.txt` (тот же лок, пины с хешами). Пересобрать лок
+после правки `pyproject.toml` — `make lock` (нужен uv).
 
 Расчёты — чистый stdlib, работают без установки зависимостей:
 
@@ -204,6 +218,10 @@ PYTHONPATH=src python3 -m apool.cli report
 PDF нужен `cairosvg` (и `libcairo`, иначе — `apt install libcairo2`). Шрифты в PDF
 берутся системные (DejaVu), поэтому текст на другой машине может лечь чуть иначе;
 геометрия от этого не зависит.
+
+CI (`.github/workflows/ci.yml`) гоняет тесты модели, сверку SVG и `cargo test`
+симуляции; Lean в CI нет — `lake build` тянет кэш mathlib на 7.8 ГБ. Что
+проверять перед коммитом — [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Структура
 
@@ -229,6 +247,9 @@ reviews/       ревью 01..05 и отчёты итераций
 fig/           артефакты: SVG и PDF четырёх листов (коммитятся)
 lean/          Lean 4: геометрия удара, 60 теорем без sorry
 sim/           rapier3d: динамика качения и управления, три прогона + oneaxis
+pyproject.toml зависимости Python (extras: fig, dev) — источник истины
+uv.lock        лок целиком; requirements.txt — он же с хешами для pip (make lock)
+Cargo.toml     workspace над sim/ (реестр крейтов — корневой Cargo.lock)
 ```
 
 Правило репозитория: `fig/` не правится руками и не считается мусором сборки.
