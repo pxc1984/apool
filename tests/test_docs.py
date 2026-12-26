@@ -20,6 +20,37 @@ def read(name):
         return f.read()
 
 
+# Числа прежней (двухосной и 170-граммовой) сборки. Живут только с пометкой.
+STALE = (
+    (re.compile(r"91\s*мс"), "91 мс"),
+    (re.compile(r"0\.57(?!\d)\s*м/с²"), "0.57 м/с²"),
+    (re.compile(r"1\.33(?!\d)\s*м/с"), "1.33 м/с"),
+    (re.compile(r"0\.006(?!\d)\s*мм"), "0.006 мм"),
+    (re.compile(r"2\.199(?!\d)"), "2.199 м/с"),
+    (re.compile(r"0\.400(?!\d)"), "0.400"),
+)
+
+# Слова, которыми текст обязан признать число старым. Не «грамотность»: любое
+# из них означает, что читатель видит источник числа, а не принимает его за текущее.
+MARKERS = ("отозван", "бейзлайн", "истори", "стар", "двухосн", "было",
+           "итераци", "не этот артикул", "ошибк", "прежн")
+
+
+def scan_stale(text):
+    """[(строка, абзац, число)] — устаревшие числа без пометки в абзаце."""
+    out = []
+    pos = 0
+    for para in text.split("\n\n"):
+        line_no = text.count("\n", 0, pos) + 1
+        low = para.lower()
+        if not any(word in low for word in MARKERS):
+            for rx, label in STALE:
+                if rx.search(para):
+                    out.append((line_no, para, label))
+        pos += len(para) + 2
+    return out
+
+
 class DocsNumbersTest(unittest.TestCase):
     def test_electrical_numbers_are_in_chain(self):
         doc = read("docs/chain.md")
@@ -46,42 +77,42 @@ class DocsNumbersTest(unittest.TestCase):
         design = read("docs/design.md")
         checks = {
             readme: [
-                f"{mass.max_offset_mm():.1f} мм",                       # 12.0
-                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 4.85
-                f"{mass.accel_axis_mps2():.2f} м/с²",                   # 0.36
-                f"{mass.accel_mps2():.2f} м/с²",                        # 0.51
-                f"{mass.inertia_ratio(axis='iso'):.3f}",                     # 0.400
-                f"{mass.curvature_m(v=1.0):.2f} м",                     # 1.95
-                f"{mass.correction_mm_per_m(v=1.0):.0f} мм",              # 256
-                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 13 828
-                f"{mass.v_min_mps():.3f} м/с",                          # 0.033
-                f"{mass.com_offset_mm():.3f} мм",                       # 0.038
+                f"{mass.max_offset_mm():.2f} мм",                       # 12.05
+                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 7.68
+                f"{mass.accel_mps2():.3f} м/с²",                        # 0.554
+                f"{mass.inertia_ratio(axis='iso'):.3f}",                # 0.452
+                f"{mass.curvature_m(v=1.0):.2f} м",                     # 1.80
+                f"{mass.correction_mm_per_m(v=1.0):.0f} мм",            # 277
+                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 10 289
+                f"{mass.v_min_mps():.3f} м/с",                          # 0.029
+                f"{mass.com_offset_mm():.3f} мм",                       # 0.030
                 f"{mass.standby_hours():.1f} ч",                        # 4.9
-                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.49
+                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.20
                 f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
-                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 193
+                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 259
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 25.1
-                f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 1.76
+                f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 2.79
                 "$70",
                 f"{lean.PYR_B_REQ_MM:.1f} мм",                          # 40.8
-                f"{lean.PYR_SPEED_LIMIT_MPS:.3f} м/с",                  # 2.199
+                f"{mass.speed_limit_mps():.3f} м/с",                    # 3.040 — из модели
             ],
             design: [
-                f"{mass.energy_per_correction_j()*1000:.0f} мДж",
-                f"{mass.unbalance_gmm():.1f} г·мм",                     # 80.7
+                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 259
+                f"{mass.unbalance_gmm():.1f} г·мм",                     # 8.5
                 f"{mass.slip_ceiling():.2f} м/с²",                      # 1.96
-                f"{mass.flip_kinematics(v_bus=P.MS_BATT_V, angle_deg=180.0)[0]*1000:.0f} мс",  # 116
+                f"{mass.flip_kinematics(v_bus=P.MS_BATT_V, angle_deg=180.0)[0]*1000:.0f} мс",  # 151
                 f"{mass.motor_stall_current_a(P.MS_BATT_V):.2f} А",     # 0.48
                 f"{mass.motor_r_ohm():.2f} Ом",                         # 7.65
-                f"{mass.trim_g():.2f}",                                 # 3.10
-                f"{mass.load_envelope_mm():.2f}",                       # 25.96
-                "перпендикулярн",                                       # две оси
+                f"{mass.load_envelope_mm():.2f}",                       # 26.19
+                f"{mass.ring_g():.2f}",                                 # 63.82
+                f"{mass.ring_r_mm():.1f}",                              # 27.9
                 "180°",
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",
                 f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.85
-                f"e = {mass.com_offset_mm():.3f} мм",                   # e = 0.038 мм
+                f"e = {mass.com_offset_mm():.3f} мм",                   # e = 0.030 мм
                 f"{lean.PYR_B_REQ_MM:.1f} мм",
                 f"{lean.PYR_TOL_MM[0]:.2f}, {lean.PYR_TOL_MM[1]:.2f}",  # 39.40, 42.17
+                f"{mass.speed_limit_mps():.3f}",                        # 3.040
             ],
         }
         for doc, values in checks.items():
@@ -107,7 +138,7 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        for head, total in (("## BOM Ø68 (основной, пирамида, две оси)", 70),
+        for head, total in (("## BOM Ø68 (основной, пирамида, две оси — отозвано)", 70),
                             ("## BOM Ø57.15 (второй, пул, одна ось)", 51)):
             block = doc.split(head)[1].split("\n## ")[0]
             amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
@@ -144,6 +175,29 @@ class DocsNumbersTest(unittest.TestCase):
                         continue
                     self.assertTrue(any(word in para for word in history),
                                     f"{stale} в тексте без пометки, что это старая ошибка: {para[:200]}")
+
+    def test_it05_numbers_are_marked_withdrawn(self):
+        """Числа прежней сборки живут только с пометкой (находка 4-6 ревью it5).
+
+        Сканер нужен потому, что «поправить текст руками» уже не работало дважды:
+        модель считала одно, README публиковал другое. Здесь проверяется пара
+        «устаревшее число + пометка в том же абзаце», а не грамотность текста.
+        """
+        docs = ("README.md", "docs/design.md", "docs/decision.md",
+                "docs/plan.md", "docs/chain.md", "docs/cost.md")
+        for name in docs:
+            for line_no, para, stale in scan_stale(read(name)):
+                self.fail(f"{name}:{line_no}: {stale} без пометки, что число "
+                          f"отозвано: {para[:160]}")
+
+    def test_stale_scanner_can_fail(self):
+        """Сам сканер обязан ловить: без пометки — падение, с пометкой — нет."""
+        bad = "Шар переворачивается за 91 мс, тяга 0.57 м/с² на ось.\n"
+        hits = list(scan_stale(bad))
+        self.assertEqual(len(hits), 2)
+        good = ("Шар переворачивается за 91 мс — это старое число другой сборки, "
+                "отозвано.\n")
+        self.assertEqual(list(scan_stale(good)), [])
 
     def test_no_active_correction_promise(self):
         text = read("README.md") + read("build/report.txt")

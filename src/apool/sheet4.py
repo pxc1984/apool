@@ -85,17 +85,28 @@ def _p3():
 def _p4():
     """v_min против остаточного выноса e; красная линия 0.2 мм."""
     spec = P.ACTIVE
-    es = [i * 0.30 / (N - 1.0) for i in range(N)]
+    e_max = mass.com_offset_with_load_mm(spec) * 1.05
+    es = [i * e_max / (N - 1.0) for i in range(N)]
     cur = [(e, mass.v_min_for_e_mm(e, spec) * 1000.0) for e in es]
     e = mass.com_offset_mm(spec)
+    # четыре состояния выноса: втянут, половина, полный, застрял (ревью it5, находка 2)
+    # «застрял» численно равен полному выносу (отличие — нельзя снять), поэтому
+    # на графике это одна точка с двойной подписью, а не две в одном месте
+    marks = {"груз в центре": "втянут", "на половине": "половина",
+             "полный вынос": "полный=застрял"}
+    # втянутый груз — это и есть остаточный e, поэтому одна точка, а не две
+    dots = [(e, mass.v_min_mps(spec) * 1000.0,
+             "втянут: e=%.3f, %.0f мм/с" % (e, mass.v_min_mps(spec) * 1000.0))]
+    for lab, e_i, v_i in mass.com_offset_states(spec):
+        if lab in marks and e_i > 0.05:
+            dots.append((e_i, v_i * 1000.0, "%s %.0f" % (marks[lab], v_i * 1000.0)))
     return plot(COL[1], ROW[1], PW, PH,
-                "4. v_min ОТ ОСТАТОЧНОГО ВЫНОСА ЦМ: КРАСНАЯ ЛИНИЯ 0.2 мм",
-                "остаточный вынос e, мм", "v_min, мм/с",
+                "4. v_min ОТ ВЫНОСА ЦМ: ГРУЗ ВТЯНУТ, ПОЛОВИНА, ПОЛНЫЙ, ЗАСТРЯЛ",
+                "вынос ЦМ e, мм", "v_min, мм/с",
                 [("sqrt(4·g·e/(1+c))", cur, "fg")],
-                (0.0, 0.30), (0.0, 100.0),
+                (0.0, e_max), (0.0, 360.0),
                 hlines=[(mass.v_min_for_e_mm(0.2, spec) * 1000.0, "e = 0.2 мм")],
-                dots=[(e, mass.v_min_mps(spec) * 1000.0,
-                       "e=%.3f, %.0f мм/с" % (e, mass.v_min_mps(spec) * 1000.0))],
+                dots=dots,
                 legend="tl")
 
 
@@ -116,18 +127,20 @@ def notes():
         (f"{s.label}: груз-сектор {s.load_g:.0f} г на ось, {mass.load_r1_mm(s):.1f}.."
          f"{mass.load_r2_mm(s):.1f} мм, вынос {mass.max_offset_mm(s):.1f} мм, габарит "
          f"{mass.load_envelope_mm(s):.2f} мм при R_in {mass.inner_r_mm(s):.2f}, момент "
-         f"{mass.torque_nm(s)*1000:.2f} мН·м, разгон {a:.2f} м/с² на ось и "
-         f"{mass.accel_mps2(s):.2f} м/с² по сумме двух осей."),
+         f"{mass.torque_nm(s)*1000:.2f} мН·м, разгон {a:.2f} м/с²: ось ОДНА, "
+         f"кольцо балласта {mass.ring_g(s):.1f} г на r = {mass.ring_r_mm(s):.1f} мм."),
         ("Направления: один диск при горизонтальной оси — линия (δ=90°, в одном "
          "направлении тяга 0); круг только при горизонтальном диске; при 45° "
-         f"минимум {math.cos(math.radians(45))*100:.0f}%. Две перпендикулярные оси "
-         "достают до любого направления даже в линии."),
+         f"минимум {math.cos(math.radians(45))*100:.0f}%. Поперёк оси — только "
+         "переворотом выноса: двухосная сборка Ø68 не собирается (9452 мм³)."),
         (f"Переворот 180° на {P.MS_BATT_V:.1f} В — "
          f"{mass.flip_kinematics(s, P.MS_BATT_V, 180.0)[0]*1000:.0f} мс С ОСТАНОВКОЙ "
          f"в цели; правка 90°+90° — {2*t90:.0f} мс. Гейт {mass.flip_gate_ms():.0f} мс."),
         (f"Мотор на 1S: stall {mass.motor_stall_current_a(P.MS_BATT_V):.2f} А (не 0.78 при "
-         f"6 В), {mass.motor_rpm(P.MS_BATT_V):.0f} холостых об/мин. Остаточный вынос "
-         f"e = {mass.com_offset_mm(s):.3f} мм = |U|/M, v_min = {mass.v_min_mps(s):.3f} м/с."),
+         f"6 В), {mass.motor_rpm(P.MS_BATT_V):.0f} холостых об/мин. Втянутый груз: "
+         f"e = {mass.com_offset_mm(s):.3f} мм, v_min = {mass.v_min_mps(s):.3f} м/с; "
+         f"выдвинутый: e = {mass.com_offset_with_load_mm(s):.2f} мм, "
+         f"v_min = {mass.v_min_for_e_mm(mass.com_offset_with_load_mm(s), s):.3f} м/с."),
     ]
     out = []
     for i, l in enumerate(lines):
