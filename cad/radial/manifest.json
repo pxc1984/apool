@@ -2,40 +2,40 @@
  "date": "2026-12-26",
  "files": {
   "apool-pyr68-radial-section.png": {
-   "bytes": 180217,
-   "sha256": "e90356c17b22985760edacd43a51d2371a681300cdb964a99dc4be711fcb5e42"
+   "bytes": 190177,
+   "sha256": "52d4f8b428e4b332b7ede2922e7f74ac1a30e941f6700b6a73aef5d662de26a7"
   },
   "apool-pyr68-radial-section.svg": {
-   "bytes": 675299,
-   "sha256": "d1ea0190f6132a2aacdc3b9cfa948be78bbafc5dc8c6b07bb38b6b71cff81c5c"
+   "bytes": 727435,
+   "sha256": "6f857aefebbc11ea7ed40002f6e60bd1e4514b11c0b5a9ef0da85d3842cfc724"
   },
   "apool-pyr68-radial.png": {
-   "bytes": 392396,
-   "sha256": "51db19909116017c73317b9f14a85e4b95700fd4865efecea7b930923a1826b1"
+   "bytes": 401920,
+   "sha256": "b8044d466ab5a5c2650f6f63cb7f5e7ffe49f5395ead4d3b542badc19bfc0ea9"
   },
   "apool-pyr68-radial.step": {
-   "bytes": 718418,
-   "sha256": "1355416cd074516c63b99639e19f26dd84ff91075a5eb495e68099315abcfc6f"
+   "bytes": 1166208,
+   "sha256": "7bc5a621d48248f674f569bf6fe4cdc949a107de2588f8838f65334ca1a739e6"
   },
   "apool-pyr68-radial.stl": {
    "bytes": 107284,
    "sha256": "124366ef47c1faff1d89c8516a8d6165b9cb6eb65705cdeb23d2c01ca1a41c0b"
   },
   "apool-pyr68-radial.svg": {
-   "bytes": 1297642,
-   "sha256": "00a23b66d657b5aa033a39589cbdb0f60703cad1a9ecd8a738eed47cae5a9e15"
+   "bytes": 1356834,
+   "sha256": "5e890b5792a059207d9f2cf7f798c6a0277db6c153523b6d9cd8e2a261ae5f2e"
   },
   "model.json": {
-   "bytes": 17760,
-   "sha256": "53f9f7f596f4da58b40f47d391df76e4408de74f015ff99e764893cfff1d7d5d"
+   "bytes": 17630,
+   "sha256": "f8ff58b4ea4200bd109afd67335f3384c377f47de246a7b29b31818f9adecae5"
   },
   "step/ballast-ring-high.step": {
    "bytes": 9751,
-   "sha256": "4740809882196f996572a5d0e07ab73af438cabde06a0eda350c8ad29e6bb37a"
+   "sha256": "a4657ce3c705abf300ba2c8576de78bb4977bbad12550bef47bd06e468b958ee"
   },
   "step/ballast-ring-low.step": {
    "bytes": 9786,
-   "sha256": "7b257e9c8556da2b427e0ed2e1746d7f8c3894e62be20ca2408d13fa144bd265"
+   "sha256": "6668f9b41a2661abc581de1cec2b2c506e244f9eb148c3c7a4c714d9b4723a9f"
   },
   "step/battery.step": {
    "bytes": 15879,
@@ -58,8 +58,8 @@
    "sha256": "03ff9147ee55ef2f1eb60d6aab08fb4ce50e63f67c08df9f5a3981c88c5cd957"
   },
   "step/load.step": {
-   "bytes": 5711,
-   "sha256": "65ad348405ea3321bc5e0a51bff80f7af6cd80dd9fa93480f4fdb9cbb48f8e0a"
+   "bytes": 9414,
+   "sha256": "c51e1350c255226b0997fe27fa067978248d0fffa02c9de594a024884d5ad461"
   },
   "step/motor.step": {
    "bytes": 15817,
@@ -74,8 +74,8 @@
    "sha256": "fc3a754ef74d1c0b7775b4ac564e151aa3727ba4c965627411f9b972ee035aa4"
   },
   "step/rack.step": {
-   "bytes": 15925,
-   "sha256": "e336a5c28ed98d2945ceb61ca8f801b1fd4d5fcd52e49a03b71b7682d916c195"
+   "bytes": 438593,
+   "sha256": "c7059d9ad87155f0b75f74937ddfffb5012ba2885c640d9a5ae76af156d4763a"
   },
   "step/shell-low-al.step": {
    "bytes": 7223,

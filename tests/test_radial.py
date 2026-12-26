@@ -43,7 +43,7 @@ class RadialArticleTest(unittest.TestCase):
     def test_budget_is_shell_seam_parts_load_ring(self):
         rows = {name: g for _, name, g in mass.mass_budget(self.s)}
         self.assertAlmostEqual(rows["шов по экватору"], mass.seam_g(self.s), places=6)
-        self.assertIn("груз-сектор #1 65 г", rows)
+        self.assertIn("груз-сектор #1 62.8 г", rows)
         self.assertIn("кольцо Pb на экваторе", rows)
 
     def test_load_is_a_slug_not_a_sector(self):
@@ -92,12 +92,12 @@ class RadialStaticsTest(unittest.TestCase):
     def test_parking_offset_is_small(self):
         e = mass.com_offset_states(P.PYR68_RADIAL)[0][1]
         self.assertLessEqual(e, 0.1)
-        self.assertAlmostEqual(e, 0.032, delta=0.008)
+        self.assertAlmostEqual(e, 0.034, delta=0.008)
 
     def test_full_extension_offset_is_large(self):
         e = mass.com_offset_states(P.PYR68_RADIAL)[2][1]
         self.assertGreaterEqual(e, 2.5)
-        self.assertAlmostEqual(e, 2.788, delta=0.05)
+        self.assertAlmostEqual(e, 2.695, delta=0.05)
 
     def test_four_states_including_stuck(self):
         st = mass.com_offset_states(P.PYR68_RADIAL)
@@ -115,9 +115,9 @@ class RadialStaticsTest(unittest.TestCase):
 
     def test_accel_is_lower_than_hinge_but_same_order(self):
         a = mass.accel_axis_mps2(P.PYR68_RADIAL)
-        self.assertAlmostEqual(a, 0.546, delta=0.01)
+        self.assertAlmostEqual(a, 0.526, delta=0.01)
         self.assertLess(a, mass.accel_axis_mps2(P.PYR68))
-        self.assertGreater(a, 0.9 * mass.accel_axis_mps2(P.PYR68))
+        self.assertGreater(a, 0.85 * mass.accel_axis_mps2(P.PYR68))
 
 
 class RadialKinematicsTest(unittest.TestCase):
@@ -160,7 +160,7 @@ class RadialKinematicsTest(unittest.TestCase):
         self.assertAlmostEqual(mass.thrust_gain_by_angle(s, 120.0), 0.5)
 
     def test_speed_ceiling_and_estimate(self):
-        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68_RADIAL), 3.02, delta=0.05)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68_RADIAL), 2.963, delta=0.01)
         self.assertAlmostEqual(mass.speed_estimate_mps(P.PYR68_RADIAL), 2.46, delta=0.05)
 
 
@@ -221,6 +221,63 @@ class RadialInjectionTest(unittest.TestCase):
         parts[0] = dataclasses.replace(parts[0], y_mm=parts[0].y_mm + 5.0)
         s = dataclasses.replace(P.PYR68_RADIAL, parts=tuple(parts))
         self.assertGreater(mass.com_offset_mm(s), 0.1)
+
+
+class RadialHonestMassTest(unittest.TestCase):
+    """Итерация 15: канал Ø4 в ползуне снят, бюджет закрыт кольцом.
+
+    Все числа пересчитываются независимо от `mass.py`, чтобы подмена
+    `load_g`/`ring_g` или «сплошной» ползун роняли тест.
+    """
+
+    def test_load_mass_is_channel_true(self):
+        s = P.PYR68_RADIAL
+        r = s.load_d_mm / 2.0
+        rb = s.load_bore_mm / 2.0
+        indep = P.MS_MASS_RHO * math.pi * (r * r - rb * rb) * s.load_len_mm * 1e-6
+        self.assertAlmostEqual(mass.load_mass_g(s), indep, places=9)
+        self.assertAlmostEqual(s.load_g, indep, delta=0.01)
+        self.assertGreater(s.load_bore_mm, 0.0)
+        removed = P.MS_MASS_RHO * math.pi * rb * rb * s.load_len_mm * 1e-6
+        self.assertAlmostEqual(mass.radial_load_bore_mass_g(s), removed, places=9)
+        self.assertAlmostEqual(removed, 2.1485, delta=1e-3)
+
+    def test_solid_load_would_overrun_budget(self):
+        s = P.PYR68_RADIAL
+        solid = P.MS_MASS_RHO * math.pi * (s.load_d_mm / 2.0) ** 2 * s.load_len_mm * 1e-6
+        self.assertAlmostEqual(solid, 64.99, delta=0.01)
+        self.assertGreater(solid - s.load_g, 2.0)
+
+    def test_zero_channel_breaks_budget(self):
+        s = dataclasses.replace(P.PYR68_RADIAL, load_bore_mm=0.0)
+        self.assertAlmostEqual(mass.load_mass_g(s), 64.992, delta=0.01)
+        self.assertGreater(abs(mass.closure_error(s)), 2.0)
+
+    def test_budget_after_channel_closes_to_281(self):
+        self.assertAlmostEqual(mass.closure_error(P.PYR68_RADIAL), 0.0, delta=0.5)
+        self.assertAlmostEqual(sum(r[2] for r in mass.mass_budget(P.PYR68_RADIAL)),
+                               281.0, delta=0.5)
+
+    def test_ring_carries_the_removed_steel(self):
+        s = P.PYR68_RADIAL
+        self.assertAlmostEqual(mass.ring_g(s), 63.923 + 2.1485 + 0.049, delta=0.01)
+        self.assertLess(mass.ring_g(s), mass.ring_capacity_g(s))
+
+    def test_bore_shift_leaves_parking(self):
+        s = dataclasses.replace(P.PYR68_RADIAL, load_bore_offset_mm=1.0)
+        self.assertGreater(mass.com_offset_states(s)[0][1],
+                           mass.com_offset_states(P.PYR68_RADIAL)[0][1])
+
+    def test_band_is_derived_not_a_table(self):
+        lo, hi = mass.radial_d_band_mm(P.PYR68_RADIAL)
+        self.assertAlmostEqual(lo, P.RADIAL_D_BAND_MM[0], delta=0.05)
+        self.assertAlmostEqual(hi, P.RADIAL_D_BAND_MM[1], delta=0.05)
+        self.assertGreaterEqual(P.PYR68_RADIAL.stroke_mm, P.RADIAL_D_BAND_MM[0])
+        self.assertLessEqual(P.PYR68_RADIAL.stroke_mm, P.RADIAL_D_BAND_MM[1])
+        self.assertGreater(mass.accel_axis_mps2(
+            dataclasses.replace(P.PYR68_RADIAL, stroke_mm=lo)), 0.49)
+        self.assertLess(mass.v_min_states(
+            dataclasses.replace(P.PYR68_RADIAL, stroke_mm=hi))[2], 0.301)
 
 
 class RadialWorkingPointTest(unittest.TestCase):
@@ -301,14 +358,14 @@ class RadialDocsTest(unittest.TestCase):
         doc = read("README.md")
         self.assertIn("pyr68_radial", doc)
         self.assertIn("радиальн", doc.lower())
-        self.assertIn("0.032", doc)
-        self.assertIn("2.788", doc)
+        self.assertIn("0.034", doc)
+        self.assertIn("2.695", doc)
         self.assertIn("11.6", doc)
 
     def test_design_has_a_radial_section_with_numbers(self):
         doc = read("docs/design.md")
         self.assertIn("радиальн", doc.lower())
-        for num in ("0.032", "2.788", "62", "46", "234", "11.6"):
+        for num in ("0.034", "2.695", "62", "45", "234", "11.6"):
             with self.subTest(num=num):
                 self.assertIn(num, doc)
 
@@ -316,7 +373,7 @@ class RadialDocsTest(unittest.TestCase):
         doc = read("docs/decision.md")
         self.assertIn("радиальн", doc.lower())
         self.assertIn("pyr68_radial", doc)
-        self.assertIn("2.788", doc)
+        self.assertIn("2.695", doc)
         self.assertIn("2.937", doc)
         self.assertIn("33", doc)
 

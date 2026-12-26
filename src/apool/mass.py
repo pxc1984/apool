@@ -178,8 +178,37 @@ def load_area_mm2(spec=None):
 
 
 def load_mass_g(spec=None):
-    """Масса груза на ось, г.  [дано] из спецификации артикула."""
-    return _spec(spec).load_g
+    """Масса груза на ось, г.
+
+    У сектора — вход спецификации `load_g` [дано]. У радиального ползуна —
+    ВЫВОДИТСЯ из геометрии: стальной цилиндр Ø`load_d_mm` × `load_len_mm` с
+    каналом `load_bore_mm` под направляющую. Сплошной цилиндр Ø22×21.78 весит
+    64.99 г, с каналом Ø4 — 62.84 г; держать в бюджете 65.0 при канале значит
+    рисовать фантом (итерация 15).
+    """
+    s = _spec(spec)
+    if is_radial(s):
+        r = s.load_d_mm / 2.0
+        rb = s.load_bore_mm / 2.0
+        return P.MS_MASS_RHO * math.pi * (r * r - rb * rb) * s.load_len_mm * 1e-6
+    return s.load_g
+
+
+def radial_load_bore_mass_g(spec=None):
+    """Масса стали, снятая каналом Ø`load_bore_mm`, г.  [выведено]"""
+    s = _spec(spec)
+    rb = s.load_bore_mm / 2.0
+    return P.MS_MASS_RHO * math.pi * rb * rb * s.load_len_mm * 1e-6
+
+
+def radial_bore_offset_unbalance_gmm(spec=None):
+    """Несбалансированный момент от сдвига канала, г·мм.  [выведено]
+
+    Сдвиг оси канала на `load_bore_offset_mm` уводит ЦМ ползуна на
+    `m_кан·offset / m_load`; в бюджет сборки входит `m_кан·offset`.
+    """
+    s = _spec(spec)
+    return radial_load_bore_mass_g(s) * abs(s.load_bore_offset_mm)
 
 
 def load_t_mm(spec=None):
@@ -375,7 +404,7 @@ def mass_budget(spec=None):
         rows.append((n, p.name, p.m_g))
         n += 1
     for i in range(s.axes):
-        rows.append((n, "груз-сектор #%d %.0f г" % (i + 1, load_mass_g(s)), load_mass_g(s)))
+        rows.append((n, "груз-сектор #%d %.1f г" % (i + 1, load_mass_g(s)), load_mass_g(s)))
         n += 1
     rows.append((n, "кольцо Pb на экваторе", ring_g(s)))
     if trim_g(s) > 0.0:
@@ -586,6 +615,42 @@ def radial_dead_zone_deg(spec=None, n_phi=3600):
     if not dead:
         return 0.0
     return 90.0 - min(dead)
+
+
+def radial_d_band_mm(spec=None, a_min=0.5, v_max=0.3):
+    """Рабочая полоса выноса `d`, мм — ВЫВЕДЕНА из модели, не из линейного
+    приближения.  [выведено]
+
+    Нижняя граница: ускорение полного выноса `accel_axis_mps2` ≥ `a_min`.
+    Верхняя: порог `v_min` полного выноса ≤ `v_max` (иначе на медленном кату
+    шар сам валится тяжёлой стороной вниз). Обе величины монотонны по d в
+    рабочем диапазоне, поэтому границы ищутся делением пополам по точной
+    модели, а не подстановкой коэффициента: `params.RADIAL_D_BAND_MM` обязан
+    совпадать с этим пересчётом (тест `test_band_is_derived_not_a_table`).
+    """
+    s = _spec(spec)
+    import dataclasses
+
+    def at(d):
+        return dataclasses.replace(s, stroke_mm=d)
+
+    lo, hi = 0.5, 60.0
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if accel_axis_mps2(at(mid)) < a_min:
+            lo = mid
+        else:
+            hi = mid
+    d_lo = hi
+    lo, hi = 60.0, 0.5
+    for _ in range(80):
+        mid = 0.5 * (lo + hi)
+        if v_min_for_e_mm(com_offset_states(at(mid))[2][1], at(mid)) > v_max:
+            lo = mid
+        else:
+            hi = mid
+    d_hi = hi
+    return (round(d_lo, 2), round(d_hi, 2))
 
 
 def thrust_gain_by_angle(spec=None, phi_deg=0.0):
@@ -969,6 +1034,9 @@ def com_offset_with_load_mm(spec=None, standoff_mm=None):
     d = max_offset_mm(s) if standoff_mm is None else standoff_mm
     n = s.axes
     u_parts = residual_unbalance_gmm(s)              # г·мм, остаток деталей
+    if is_radial(s):
+        # сдвиг канала под направляющую уводит ЦМ ползуна с оси
+        u_parts = math.hypot(u_parts, radial_bore_offset_unbalance_gmm(s))
     u_load = n * load_mass_g(s) * d                  # г·мм, плечо грузов
     return math.hypot(u_parts, u_load) / s.M_g
 
