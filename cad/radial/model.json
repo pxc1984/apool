@@ -1,0 +1,1234 @@
+{
+ "bodies": [
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -34.0,
+     34.0
+    ],
+    [
+     -34.0,
+     34.0
+    ],
+    [
+     0.0,
+     34.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": 34.0,
+   "kind": "shell_half",
+   "lo": 0.0,
+   "m_budget_g": 18.1333,
+   "mass_cad_g": 18.0411,
+   "mat": "PHEN",
+   "module": 0.0,
+   "name": "оболочка PHEN 1.5 мм (верх)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 32.5,
+   "r_mean": 0.0,
+   "r_out": 34.0,
+   "r_wire": 0.0,
+   "rebate": true,
+   "rho": 1740,
+   "slug": "shell-up-phen",
+   "src": "",
+   "teeth": 0,
+   "up": 1,
+   "vol": 0.0,
+   "volume_kernel_mm3": 10368.565,
+   "volume_mm3": 10368.434
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -34.0,
+     34.0
+    ],
+    [
+     -34.0,
+     34.0
+    ],
+    [
+     -34.0,
+     0.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": 0.0,
+   "kind": "shell_half",
+   "lo": -34.0,
+   "m_budget_g": 18.1333,
+   "mass_cad_g": 18.0411,
+   "mat": "PHEN",
+   "module": 0.0,
+   "name": "оболочка PHEN 1.5 мм (низ)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 32.5,
+   "r_mean": 0.0,
+   "r_out": 34.0,
+   "r_wire": 0.0,
+   "rebate": true,
+   "rho": 1740,
+   "slug": "shell-low-phen",
+   "src": "",
+   "teeth": 0,
+   "up": -1,
+   "vol": 0.0,
+   "volume_kernel_mm3": 10368.565,
+   "volume_mm3": 10368.434
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -32.5,
+     32.5
+    ],
+    [
+     -32.5,
+     32.5
+    ],
+    [
+     0.0,
+     32.5
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": 32.5,
+   "kind": "shell_half",
+   "lo": 0.0,
+   "m_budget_g": 41.4396,
+   "mass_cad_g": 41.4396,
+   "mat": "Al",
+   "module": 0.0,
+   "name": "оболочка Al 2.5 мм (верх)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 30.0,
+   "r_mean": 0.0,
+   "r_out": 32.5,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2700,
+   "slug": "shell-up-al",
+   "src": "",
+   "teeth": 0,
+   "up": 1,
+   "vol": 0.0,
+   "volume_kernel_mm3": 15347.989,
+   "volume_mm3": 15347.989
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -32.5,
+     32.5
+    ],
+    [
+     -32.5,
+     32.5
+    ],
+    [
+     -32.5,
+     0.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": 0.0,
+   "kind": "shell_half",
+   "lo": -32.5,
+   "m_budget_g": 41.4396,
+   "mass_cad_g": 41.4396,
+   "mat": "Al",
+   "module": 0.0,
+   "name": "оболочка Al 2.5 мм (низ)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 30.0,
+   "r_mean": 0.0,
+   "r_out": 32.5,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2700,
+   "slug": "shell-low-al",
+   "src": "",
+   "teeth": 0,
+   "up": -1,
+   "vol": 0.0,
+   "volume_kernel_mm3": 15347.989,
+   "volume_mm3": 15347.989
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -29.7458,
+     29.7458
+    ],
+    [
+     -29.7458,
+     29.7458
+    ],
+    [
+     -4.6339,
+     -0.5
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": -0.5,
+   "kind": "band",
+   "lo": -4.6339,
+   "m_budget_g": 31.9615,
+   "mass_cad_g": 31.9615,
+   "mat": "PB",
+   "module": 0.0,
+   "name": "кольцо Pb (низ)",
+   "r1": 25.691,
+   "r2": 29.75,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 11340,
+   "slug": "ballast-ring-low",
+   "src": "",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 2818.474,
+   "volume_mm3": 2818.474
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -29.7458,
+     29.7458
+    ],
+    [
+     -29.7458,
+     29.7458
+    ],
+    [
+     0.5,
+     4.6339
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [],
+   "hi": 4.6339,
+   "kind": "band",
+   "lo": 0.5,
+   "m_budget_g": 31.9615,
+   "mass_cad_g": 31.9615,
+   "mat": "PB",
+   "module": 0.0,
+   "name": "кольцо Pb (верх)",
+   "r1": 25.691,
+   "r2": 29.75,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 11340,
+   "slug": "ballast-ring-high",
+   "src": "",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 2818.474,
+   "volume_mm3": 2818.474
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -10.89,
+     10.89
+    ],
+    [
+     -11.0,
+     11.0
+    ],
+    [
+     -11.0,
+     11.0
+    ]
+   ],
+   "body": "car",
+   "coils": 0,
+   "env_mm": [
+    [
+     -22.94,
+     22.94
+    ],
+    [
+     -11.0,
+     11.0
+    ],
+    [
+     -11.0,
+     11.0
+    ]
+   ],
+   "hi": 10.89,
+   "kind": "tube",
+   "lo": -10.89,
+   "m_budget_g": 65.0,
+   "mass_cad_g": 64.9924,
+   "mat": "STEEL",
+   "module": 0.0,
+   "name": "груз-ползун Ø22×21.78",
+   "r1": 0.0,
+   "r2": 11.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 7850,
+   "slug": "load",
+   "src": "",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 8279.29,
+   "volume_mm3": 8279.29
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -24.0,
+     24.0
+    ],
+    [
+     -2.0,
+     2.0
+    ],
+    [
+     -2.0,
+     2.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -24.0,
+     24.0
+    ],
+    [
+     -2.0,
+     2.0
+    ],
+    [
+     -2.0,
+     2.0
+    ]
+   ],
+   "hi": 24.0,
+   "kind": "tube",
+   "lo": -24.0,
+   "m_budget_g": 1.5,
+   "mass_cad_g": 1.5,
+   "mat": "Al",
+   "module": 0.0,
+   "name": "направляющая Ø4",
+   "r1": 0.562,
+   "r2": 2.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2700,
+   "slug": "guide",
+   "src": "направляющая Al Ø4",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 555.556,
+   "volume_mm3": 555.556
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -12.0,
+     12.0
+    ],
+    [
+     -11.0,
+     11.0
+    ],
+    [
+     -11.0,
+     11.0
+    ]
+   ],
+   "body": "car",
+   "coils": 0,
+   "env_mm": [
+    [
+     -12.0,
+     12.0
+    ],
+    [
+     -11.0,
+     11.0
+    ],
+    [
+     -11.0,
+     11.0
+    ]
+   ],
+   "hi": 12.0,
+   "kind": "tube",
+   "lo": -12.0,
+   "m_budget_g": 1.6,
+   "mass_cad_g": 1.6,
+   "mat": "Al",
+   "module": 0.0,
+   "name": "каретка Ø22",
+   "r1": 10.6368,
+   "r2": 11.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2700,
+   "slug": "carriage",
+   "src": "каретка Al Ø22",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 592.593,
+   "volume_mm3": 592.593
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -3.0,
+     3.0
+    ],
+    [
+     -2.0,
+     2.0
+    ],
+    [
+     -2.0,
+     2.0
+    ]
+   ],
+   "body": "car",
+   "coils": 0,
+   "env_mm": [
+    [
+     -3.0,
+     3.0
+    ],
+    [
+     -2.0,
+     2.0
+    ],
+    [
+     -2.0,
+     2.0
+    ]
+   ],
+   "hi": 3.0,
+   "kind": "tube",
+   "lo": -3.0,
+   "m_budget_g": 0.5,
+   "mass_cad_g": 0.5,
+   "mat": "MAG",
+   "module": 0.0,
+   "name": "магнит детента",
+   "r1": 0.6806,
+   "r2": 2.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 7500,
+   "slug": "detent",
+   "src": "магнит детента",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 66.667,
+   "volume_mm3": 66.667
+  },
+  {
+   "a0": 0.0,
+   "a1": 0.0,
+   "axis": "z",
+   "b0": 0.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -5.0,
+     5.0
+    ],
+    [
+     -5.0,
+     5.0
+    ],
+    [
+     13.0,
+     14.7084
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -3.0,
+     3.0
+    ],
+    [
+     -3.0,
+     3.0
+    ],
+    [
+     13.0,
+     16.0
+    ]
+   ],
+   "hi": 14.7084,
+   "kind": "gear",
+   "lo": 13.0,
+   "m_budget_g": 0.9,
+   "mass_cad_g": 0.9,
+   "mat": "STEEL",
+   "module": 0.5,
+   "name": "пинион m0.5 z18",
+   "r1": 3.875,
+   "r2": 5.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 7850,
+   "slug": "pinion",
+   "src": "пинион m0.5 z18",
+   "teeth": 18,
+   "up": 0,
+   "vol": 114.6497,
+   "volume_kernel_mm3": 114.65,
+   "volume_mm3": 114.65
+  },
+  {
+   "a0": -18.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": -3.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -7.9063,
+     7.9063
+    ],
+    [
+     -5.0,
+     -1.0
+    ],
+    [
+     -20.0,
+     -16.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 10,
+   "env_mm": [
+    [
+     -8.0,
+     8.0
+    ],
+    [
+     -8.0,
+     8.0
+    ],
+    [
+     -20.0,
+     -16.0
+    ]
+   ],
+   "hi": 8.0,
+   "kind": "spring",
+   "lo": -8.0,
+   "m_budget_g": 1.0,
+   "mass_cad_g": 1.0,
+   "mat": "STEEL",
+   "module": 0.0,
+   "name": "пружина возврата 1 (витков 10)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 1.2937,
+   "r_out": 2.0,
+   "r_wire": 0.7063,
+   "rebate": false,
+   "rho": 7850,
+   "slug": "spring-1",
+   "src": "пружина возврата (2 шт)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 127.3885,
+   "volume_kernel_mm3": 127.389,
+   "volume_mm3": 127.389
+  },
+  {
+   "a0": -18.0,
+   "a1": 0.0,
+   "axis": "x",
+   "b0": 3.0,
+   "b1": 0.0,
+   "bbox_mm": [
+    [
+     -7.9063,
+     7.9063
+    ],
+    [
+     1.0,
+     5.0
+    ],
+    [
+     -20.0,
+     -16.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 10,
+   "env_mm": [
+    [
+     -8.0,
+     8.0
+    ],
+    [
+     -8.0,
+     8.0
+    ],
+    [
+     -20.0,
+     -16.0
+    ]
+   ],
+   "hi": 8.0,
+   "kind": "spring",
+   "lo": -8.0,
+   "m_budget_g": 1.0,
+   "mass_cad_g": 1.0,
+   "mat": "STEEL",
+   "module": 0.0,
+   "name": "пружина возврата 2 (витков 10)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 1.2937,
+   "r_out": 2.0,
+   "r_wire": 0.7063,
+   "rebate": false,
+   "rho": 7850,
+   "slug": "spring-2",
+   "src": "пружина возврата (2 шт)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 127.3885,
+   "volume_kernel_mm3": 127.389,
+   "volume_mm3": 127.389
+  },
+  {
+   "a0": -22.95,
+   "a1": 22.95,
+   "axis": "x",
+   "b0": -1.5,
+   "b1": 1.5,
+   "bbox_mm": [
+    [
+     -22.95,
+     22.95
+    ],
+    [
+     -1.5,
+     1.5
+    ],
+    [
+     11.4599,
+     12.9401
+    ]
+   ],
+   "body": "car",
+   "coils": 0,
+   "env_mm": [
+    [
+     -22.95,
+     22.95
+    ],
+    [
+     -1.5,
+     1.5
+    ],
+    [
+     11.4,
+     13.0
+    ]
+   ],
+   "hi": 12.9401,
+   "kind": "box",
+   "lo": 11.4599,
+   "m_budget_g": 1.6,
+   "mass_cad_g": 1.6,
+   "mat": "STEEL",
+   "module": 0.0,
+   "name": "рейка m0.5 (брусок)",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 7850,
+   "slug": "rack",
+   "src": "рейка стальная m0.5",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 203.822,
+   "volume_mm3": 203.822
+  },
+  {
+   "a0": -6.0,
+   "a1": 6.0,
+   "axis": "z",
+   "b0": 12.5397,
+   "b1": 22.4603,
+   "bbox_mm": [
+    [
+     -6.0,
+     6.0
+    ],
+    [
+     12.5397,
+     22.4603
+    ],
+    [
+     -12.0,
+     12.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -6.0,
+     6.0
+    ],
+    [
+     12.0,
+     23.0
+    ],
+    [
+     -12.0,
+     12.0
+    ]
+   ],
+   "hi": 12.0,
+   "kind": "box",
+   "lo": -12.0,
+   "m_budget_g": 10.0,
+   "mass_cad_g": 10.0,
+   "mat": "MOTOR",
+   "module": 0.0,
+   "name": "мотор N20",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 3500,
+   "slug": "motor",
+   "src": "мотор N20 (радиальный)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 2857.143,
+   "volume_mm3": 2857.143
+  },
+  {
+   "a0": -4.0,
+   "a1": 4.0,
+   "axis": "z",
+   "b0": 13.0,
+   "b1": 21.0,
+   "bbox_mm": [
+    [
+     -4.0,
+     4.0
+    ],
+    [
+     13.0,
+     21.0
+    ],
+    [
+     -13.2948,
+     -12.7052
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -4.0,
+     4.0
+    ],
+    [
+     13.0,
+     21.0
+    ],
+    [
+     -14.0,
+     -12.0
+    ]
+   ],
+   "hi": -12.7052,
+   "kind": "box",
+   "lo": -13.2948,
+   "m_budget_g": 0.1,
+   "mass_cad_g": 0.1,
+   "mat": "MISC",
+   "module": 0.0,
+   "name": "энкодер AS5600",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2650,
+   "slug": "encoder",
+   "src": "энкодер AS5600 (радиальный)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 37.736,
+   "volume_mm3": 37.736
+  },
+  {
+   "a0": -17.0,
+   "a1": 17.0,
+   "axis": "z",
+   "b0": -18.0852,
+   "b1": -11.9148,
+   "bbox_mm": [
+    [
+     -17.0,
+     17.0
+    ],
+    [
+     -18.0852,
+     -11.9148
+    ],
+    [
+     -15.0,
+     -2.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -17.0,
+     17.0
+    ],
+    [
+     -18.5,
+     -11.5
+    ],
+    [
+     -15.0,
+     -2.0
+    ]
+   ],
+   "hi": -2.0,
+   "kind": "box",
+   "lo": -15.0,
+   "m_budget_g": 6.0,
+   "mass_cad_g": 6.0,
+   "mat": "BATT",
+   "module": 0.0,
+   "name": "батарея 1S 200 мА·ч",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2200,
+   "slug": "battery",
+   "src": "батарея 1S 200 мА·ч (радиальная)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 2727.273,
+   "volume_mm3": 2727.273
+  },
+  {
+   "a0": -16.0,
+   "a1": 16.0,
+   "axis": "z",
+   "b0": -18.5,
+   "b1": -11.5,
+   "bbox_mm": [
+    [
+     -16.0,
+     16.0
+    ],
+    [
+     -18.5,
+     -11.5
+    ],
+    [
+     6.0,
+     14.0
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -16.0,
+     16.0
+    ],
+    [
+     -18.5,
+     -11.5
+    ],
+    [
+     6.0,
+     14.0
+    ]
+   ],
+   "hi": 14.0,
+   "kind": "box",
+   "lo": 6.0,
+   "m_budget_g": 4.4,
+   "mass_cad_g": 4.3008,
+   "mat": "PCB",
+   "module": 0.0,
+   "name": "плата ESP32-C3",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 2400,
+   "slug": "pcb",
+   "src": "плата ESP32-C3, IMU, DRV8833 (радиальная)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 1792.0,
+   "volume_mm3": 1792.0
+  },
+  {
+   "a0": -5.0,
+   "a1": 5.0,
+   "axis": "z",
+   "b0": -18.0,
+   "b1": -12.0,
+   "bbox_mm": [
+    [
+     -5.0,
+     5.0
+    ],
+    [
+     -18.0,
+     -12.0
+    ],
+    [
+     0.3333,
+     3.6667
+    ]
+   ],
+   "body": "stator",
+   "coils": 0,
+   "env_mm": [
+    [
+     -5.0,
+     5.0
+    ],
+    [
+     -18.0,
+     -12.0
+    ],
+    [
+     0.0,
+     4.0
+    ]
+   ],
+   "hi": 3.6667,
+   "kind": "box",
+   "lo": 0.3333,
+   "m_budget_g": 1.5,
+   "mass_cad_g": 1.5,
+   "mat": "MISC",
+   "module": 0.0,
+   "name": "провод и крепёж",
+   "r1": 0.0,
+   "r2": 0.0,
+   "r_in": 0.0,
+   "r_mean": 0.0,
+   "r_out": 0.0,
+   "r_wire": 0.0,
+   "rebate": false,
+   "rho": 7500,
+   "slug": "wiring",
+   "src": "провод, разъём, клей, крепёж (радиальный)",
+   "teeth": 0,
+   "up": 0,
+   "vol": 0.0,
+   "volume_kernel_mm3": 200.0,
+   "volume_mm3": 200.0
+  }
+ ],
+ "checks": {
+  "fits": [
+   {
+    "a": "guide",
+    "b": "load",
+    "overlap_mm3": 252.083
+   },
+   {
+    "a": "carriage",
+    "b": "load",
+    "overlap_mm3": 537.778
+   },
+   {
+    "a": "detent",
+    "b": "load",
+    "overlap_mm3": 66.667
+   },
+   {
+    "a": "detent",
+    "b": "guide",
+    "overlap_mm3": 66.667
+   }
+  ],
+  "interference": [],
+  "kernel_volume_max_dev": 0.1309,
+  "mates": [
+   {
+    "a": "guide",
+    "b": "load",
+    "gap_mm": 0.0
+   },
+   {
+    "a": "carriage",
+    "b": "load",
+    "gap_mm": 0.0
+   },
+   {
+    "a": "detent",
+    "b": "load",
+    "gap_mm": 0.0
+   },
+   {
+    "a": "load",
+    "b": "rack",
+    "gap_mm": 0.4599
+   },
+   {
+    "a": "carriage",
+    "b": "guide",
+    "gap_mm": 8.6368
+   },
+   {
+    "a": "detent",
+    "b": "guide",
+    "gap_mm": 0.0
+   },
+   {
+    "a": "carriage",
+    "b": "detent",
+    "gap_mm": 8.6368
+   },
+   {
+    "a": "carriage",
+    "b": "rack",
+    "gap_mm": 0.4599
+   },
+   {
+    "a": "pinion",
+    "b": "rack",
+    "gap_mm": 0.0599
+   },
+   {
+    "a": "encoder",
+    "b": "motor",
+    "gap_mm": 0.7052
+   }
+  ],
+  "min_clearance_mm": 0.25,
+  "min_clearance_pair": [
+   "ballast-ring-low",
+   "shell-low-al"
+  ],
+  "stl": {
+   "degenerate": 0,
+   "edges": 3216,
+   "open_edges": 0,
+   "triangles": 2144
+  }
+ },
+ "d_mm": 68.0,
+ "date": "2026-12-26",
+ "errors": [],
+ "m_g": 281.0,
+ "mates": [
+  [
+   "carriage",
+   "detent"
+  ],
+  [
+   "carriage",
+   "guide"
+  ],
+  [
+   "carriage",
+   "load"
+  ],
+  [
+   "carriage",
+   "rack"
+  ],
+  [
+   "detent",
+   "guide"
+  ],
+  [
+   "detent",
+   "load"
+  ],
+  [
+   "encoder",
+   "motor"
+  ],
+  [
+   "guide",
+   "load"
+  ],
+  [
+   "load",
+   "rack"
+  ],
+  [
+   "pinion",
+   "rack"
+  ],
+  [
+   "shell-low-al",
+   "shell-low-phen"
+  ],
+  [
+   "shell-low-al",
+   "shell-up-al"
+  ],
+  [
+   "shell-low-phen",
+   "shell-up-phen"
+  ],
+  [
+   "shell-up-al",
+   "shell-up-phen"
+  ]
+ ],
+ "model": "apool-pyr68-radial",
+ "r_in_mm": 30.0,
+ "rev": "r3",
+ "spec": "pyr68_radial",
+ "stroke_mm": 12.05,
+ "totals": {
+  "bodies": 19,
+  "cavity_mm3": 113097.3,
+  "closure_g": -0.291,
+  "interior_sum_mm3": 23318.5,
+  "mass_model_g": 277.878,
+  "mass_with_seam_g": 280.709,
+  "mechanism_g": 30.1,
+  "seam_g": 2.831,
+  "solid_sum_mm3": 74751.3,
+  "stl_triangles": 2144
+ }
+}

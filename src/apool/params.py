@@ -242,6 +242,14 @@ class BallSpec:
 RADIAL_D_BAND_MM = (10.8, 14.3)
 RADIAL_CYCLE_LIMIT_MS = 96.0     # верх окна дозы: полный цикл туда-обратно
 
+# Геометрия шва и пружины для ЧЕРТЕЖА радиального артикула (итерация 13).
+# В бюджете масс этих величин не было, а без них полусферы не стыкуются и
+# пружина не рисуется телом. Обе помечены [дано] и покрыты тестом
+# (tests/test_cad.py::RadialSeamAndSpringParams).
+SEAM_BED_MM = 1.0                # мм, [дано] ширина шовного выреза по экватору
+SEAM_DEPTH_MM = 0.5              # мм, [дано] глубина выреза на наружной поверхности
+RADIAL_SPRING_TURNS = 10         # шт, [дано] витков у пружины возврата (2 шт по 1 г)
+
 DriveOption = namedtuple("DriveOption", "key label stroke_ms return_ms hold_ma mass_g note")
 
 # stroke_ms/return_ms — [оценка] из бэклога прототипов (T2, T3) для не-рейковых

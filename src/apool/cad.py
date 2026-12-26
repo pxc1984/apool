@@ -54,6 +54,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 from dataclasses import dataclass, asdict
 
 from . import geom
@@ -74,6 +75,7 @@ MAT_COLOR = {
     "PCB": "#1f5f45",
     "BATT": "#5b4a7d",
     "MISC": "#6d5b4a",
+    "MAG": "#8b2b2b",
 }
 
 # плотность -> материал (только для цвета; физика читает rho из mass.py)
@@ -240,6 +242,7 @@ class Body:
 
     def as_dict(self):
         d = asdict(self)
+        d.pop("env", None)      # габарит отдаётся ниже как env_mm
         d["rho"] = round(self.rho)
         d["m_budget_g"] = round(self.m_budget_g, 4)
         for key in ("lo", "hi", "r1", "r2", "ang0", "ang1", "a0", "a1", "b0",
@@ -606,10 +609,13 @@ def _ocp():
                                     BRepBuilderAPI_Transform)
     from OCP.BRepGProp import BRepGProp
     from OCP.BRepPrimAPI import (BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder,
-                                 BRepPrimAPI_MakeRevol, BRepPrimAPI_MakeSphere)
+                                 BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol,
+                                 BRepPrimAPI_MakeSphere, BRepPrimAPI_MakeTorus)
     from OCP.Bnd import Bnd_Box
     from OCP.GProp import GProp_GProps
-    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
+    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+    from OCP.TopoDS import TopoDS_Compound
+    from OCP.BRep import BRep_Builder
     return locals()
 
 
@@ -696,7 +702,7 @@ def _bbox_contains(kernel_bbox, body, tol=0.001, slack=1.0):
     return True
 
 
-def _triangles(shape, deflection, ocp):
+def _triangles(shape, deflection, ocp, angular=0.35):
     """Треугольники тела: [(p0, p1, p2)], мм. Сетка OCC, детерминированная."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -704,7 +710,7 @@ def _triangles(shape, deflection, ocp):
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
 
-    BRepMesh_IncrementalMesh(shape, deflection, False, 0.35, True)
+    BRepMesh_IncrementalMesh(shape, deflection, False, angular, True)
     out = []
     exp = TopExp_Explorer(shape, TopAbs_FACE)
     while exp.More():
@@ -730,7 +736,7 @@ def _triangles(shape, deflection, ocp):
     return out
 
 
-def _write_binary_stl(path, tris):
+def _write_binary_stl(path, tris, model=MODEL):
     """Двоичный STL: свой писатель, без шапки OCC — файл байт-в-байт стабилен.
 
     Нулевые треугольники выброшены: сетка сферы OCC схлопывает полюс в точку и
@@ -740,7 +746,7 @@ def _write_binary_stl(path, tris):
     """
     solid = [t for t in tris if _triangle_area2(t) > 0.0]
     with open(path, "wb") as f:
-        prefix = b"apool " + MODEL.encode() + b" " + P.REV.encode()
+        prefix = b"apool " + model.encode() + b" " + P.REV.encode()
         f.write(prefix + b"\0" * (80 - len(prefix)))
         f.write(len(solid).to_bytes(4, "little"))
         for a, b, c in solid:
@@ -772,7 +778,7 @@ def _triangle_area2(tri):
     return math.sqrt(nx * nx + ny * ny + nz * nz)
 
 
-def _write_step(path, shapes, names, ocp):
+def _write_step(path, shapes, names, ocp, model=MODEL, strict=True):
     """STEP с нормализованной шапкой: штамп времени не ломает байт-в-байт."""
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -781,10 +787,10 @@ def _write_step(path, shapes, names, ocp):
         writer.Transfer(shape, STEPControl_AsIs)
     if writer.Write(path) != IFSelect_RetDone:
         raise RuntimeError("STEP не записался: %s" % path)
-    return normalize_step(path, names)
+    return normalize_step(path, names, model=model, strict=strict)
 
 
-def normalize_step(path, names):
+def normalize_step(path, names, model=MODEL, strict=True):
     """Привести STEP к детерминированному виду; вернуть sha256.
 
     OCCT кладёт в файл три вещи, от которых он меняется от запуска к запуску:
@@ -804,7 +810,7 @@ def normalize_step(path, names):
             head, rest = line.split("(", 1)
             parts = rest.split(",")
             if len(parts) >= 2:
-                parts[0] = "'%s'" % MODEL
+                parts[0] = "'%s'" % model
                 parts[1] = "'%sT00:00:00'" % P.DATE
                 line = head + "(" + ",".join(parts)
                 fixed += 1
@@ -822,9 +828,18 @@ def normalize_step(path, names):
         mapping = {lab: "%s [body%d]" % (names[i], i + 1)
                    for i, lab in enumerate(labels)}
     elif len(labels) - 1 == len(names):              # сборка: корень + детей N
-        mapping = {labels[0]: "%s (assembly)" % MODEL}
+        mapping = {labels[0]: "%s (assembly)" % model}
         for i, label in enumerate(labels[1:]):
             mapping[label] = "%s [%s]" % (names[i], "body%d" % (i + 1))
+    elif not strict:
+        # Составное тело (пружина — compound из витков-торов) даёт в STEP больше
+        # продуктов, чем деталей модели. Тогда корень — сборка, а дети получают
+        # ИМЯ СВОЕЙ ДЕТАЛИ с номером продукта; порядок обхода детерминирован,
+        # поэтому и имена, и файл воспроизводимы.
+        mapping = {labels[0]: "%s (assembly)" % model}
+        for i, label in enumerate(labels[1:]):
+            name = names[i] if i < len(names) else names[-1]
+            mapping[label] = "%s [body%d]" % (name, i + 1)
     else:
         raise RuntimeError("в STEP %d продуктов, тел %d" % (len(labels), len(names)))
     for label in sorted(mapping, key=len, reverse=True):
@@ -1056,7 +1071,7 @@ def _triangle_count(stl_path):
         return int.from_bytes(f.read(4), "little")
 
 
-def _rebuild_assembly_step(path, shapes, names, ocp):
+def _rebuild_assembly_step(path, shapes, names, ocp, model=MODEL, strict=True):
     """Сборка как Compound из solids: каждое тело — отдельный solid в STEP."""
     from OCP.BRep import BRep_Builder
     from OCP.IFSelect import IFSelect_RetDone
@@ -1071,7 +1086,7 @@ def _rebuild_assembly_step(path, shapes, names, ocp):
     writer.Transfer(comp, STEPControl_AsIs)
     if writer.Write(path) != IFSelect_RetDone:
         raise RuntimeError("STEP-сборка не записалась")
-    normalize_step(path, names)
+    normalize_step(path, names, model=model, strict=strict)
 
 
 def _silent(fn, *args, **kw):
@@ -1142,14 +1157,968 @@ def _mesh_and_render(shapes, ocp, scratch, stl, svg, svg_sec, png, png_sec):
     return _triangle_count(stl)
 
 
+# ---------------------------------------------------------------------------
+# РАДИАЛЬНЫЙ АРТИКУЛ (итерация 13): STEP/STL/SVG/PNG для `pyr68_radial`
+#
+# Почему отдельный блок, а не общий `bodies()`
+# --------------------------------------------
+# Шарнир и радиальный ход — разные механизмы с разными телами; общий код
+# пришлось бы ветвить в каждом правиле, а `Body`/`as_dict`/`cad/model.json`
+# шарнира обязаны остаться байт-в-байт (их проверяет tests/test_cad.py и
+# `make cad`). Поэтому здесь свой dataclass и свои функции: шарнир не тронут,
+# радиальные файлы лежат в cad/radial/ и не пересекаются с его именами.
+#
+# Правило «тело по массе»
+# -----------------------
+# Габариты `mass.shapes()` — призмы с fill = 1.0, и их объём НЕ равен
+# бюджетной массе: корпус N20 12x11x24 при 3500 кг/м3 — это 11.09 г, а в
+# бюджете 10.0; батарея 34x7x13 при 2200 — 6.81 г против 6.0. Поэтому каждое
+# тело строится mass-true одним из четырёх правил, и все они выведены из
+# `params.py`, `mass.py` и бюджета, а не назначены:
+#
+#   box     — сжимается ТОНКОЕ измерение габарита (по центру), два других
+#             остаются равны габариту: объём = m/rho;
+#   tube    — внутренний радиус из массы: r1 = sqrt(r2^2 - m/(rho*pi*L));
+#   gear    — толщина из массы при зубе m0.5 и z18 (`pinion_r_mm`);
+#   spring  — радиус провода из массы при `RADIAL_SPRING_TURNS` витках;
+#   band    — полувысота пояса уже выведена из массы в `mass.py`.
+#
+# Отсюда сумма CAD сходится с `mass` в окно 0.5 г, а не «примерно».
+#
+# Что в чертеже УСЛОВНО (и почему не иначе)
+# -----------------------------------------
+# * зубья рейки не нарезаны: рейка — брусок по массе (высота 1.48 вместо
+#   габаритных 1.6), потому что бюджет 1.6 г — это почти полный брусок;
+# * пинион нарисован настоящей шестернёй m0.5 z18 (Ø10 по вершинам), а его
+#   габарит в PART_SHAPES — коробка 6x6x3: Ø10 в неё не влезает;
+# * вал мотора до шестерни, крепление концов направляющей к стенке, стойки
+#   рейки и анкеры пружин в `params.py` не заданы и не нарисованы;
+# * шов (2.83 г) — масса, а не тело: у него нет посадочной геометрии;
+# * груз нарисован сплошным (65 г = rho*pi*11^2*21.78); канал Ø4 под
+#   направляющую снял бы 2.15 г и вывел бы замыкание за окно 0.5 г.
+
+
+RADIAL_MODEL = "apool-pyr68-radial"
+RADIAL_KEY = "pyr68_radial"
+
+RADIAL_STEP_NAME = "apool-pyr68-radial.step"
+RADIAL_STL_NAME = "apool-pyr68-radial.stl"
+RADIAL_SVG_NAME = "apool-pyr68-radial.svg"
+RADIAL_SECTION_SVG_NAME = "apool-pyr68-radial-section.svg"
+RADIAL_PNG_NAME = "apool-pyr68-radial.png"
+RADIAL_SECTION_PNG_NAME = "apool-pyr68-radial-section.png"
+
+def _radial_spec(spec=None):
+    """Артикул радиального хода: ключ, объект или None (по умолчанию он)."""
+    if spec is None:
+        return P.PYR68_RADIAL
+    if isinstance(spec, str):
+        return P.ARTICLES[spec]
+    return spec
+
+
+def _xyz(p):
+    """Габарит `geom.Prism` -> ((x0,x1),(y0,y1),(z0,z1)), мм."""
+    if p.kind == "rect":
+        rng = {p.axis: (p.lo, p.hi), geom._CROSS[p.axis][0]: (p.a0, p.a1),
+               geom._CROSS[p.axis][1]: (p.b0, p.b1)}
+    else:
+        rng = {p.axis: (p.lo, p.hi)}
+        for ax in geom._CROSS[p.axis]:
+            rng[ax] = (-p.r2, p.r2)
+    if p.kind == "band":
+        rad = math.sqrt(max(0.0, p.r2 ** 2 - min(abs(p.lo), abs(p.hi)) ** 2))
+        rng["x"] = (-rad, rad)
+        rng["y"] = (-rad, rad)
+        rng["z"] = (p.lo, p.hi)
+    return (rng["x"], rng["y"], rng["z"])
+
+
+def _inside(inner, outer, tol=1e-6):
+    """Вложен ли xyz-габарит `inner` в `outer` (с допуском)."""
+    for a, b in zip(inner, outer):
+        if a[0] < b[0] - tol or a[1] > b[1] + tol:
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class RadialBody:
+    """Тело радиальной модели. Длины — мм, масса бюджета — г, плотность — кг/м3.
+
+    `kind`:
+      * `shell_half` — полусфера-слой r_in..r_out (up=+1 верх, -1 низ);
+      * `band`       — половинка сферического пояса кольца Pb;
+      * `tube`       — кольцо r1..r2 вдоль `axis`, lo..hi;
+      * `box`        — параллелепипед [a0,a1]x[b0,b1]x[lo,hi] (x, y, z);
+      * `gear`       — шестерня-призма по профилю зубьев, ось z;
+      * `spring`     — compound из витков-торов вдоль оси x.
+    """
+
+    slug: str
+    name: str
+    src: str
+    body: str            # "car" (ходит с ползуном) | "stator"
+    kind: str
+    mat: str
+    rho: float
+    m_budget_g: float
+    axis: str = "x"
+    lo: float = 0.0
+    hi: float = 0.0
+    r1: float = 0.0
+    r2: float = 0.0
+    a0: float = 0.0      # центр по z у пружины
+    a1: float = 0.0
+    b0: float = 0.0      # центр по y у пружины
+    b1: float = 0.0
+    r_out: float = 0.0
+    r_in: float = 0.0
+    up: int = 0
+    rebate: bool = False
+    env: tuple = ()      # xyz-габарит из mass.shapes()
+    teeth: int = 0
+    module: float = 0.0
+    coils: int = 0
+    r_wire: float = 0.0
+    r_mean: float = 0.0
+    vol: float = 0.0     # аналитический объём для gear/spring, мм3
+
+    def volume_mm3(self):
+        """Объём тела по размерам, мм3.  [выведено]"""
+        if self.kind == "shell_half":
+            v = 2.0 / 3.0 * math.pi * (self.r_out ** 3 - self.r_in ** 3)
+            if self.rebate:
+                d = P.SEAM_DEPTH_MM
+                v -= math.pi * (self.r_out ** 2 - (self.r_out - d) ** 2) \
+                    * (P.SEAM_BED_MM / 2.0)
+            return v
+        if self.kind == "band":
+            h = self.hi - self.lo
+            return math.pi * ((self.r2 ** 2 - self.r1 ** 2) * h
+                              - (self.hi ** 3 - self.lo ** 3) / 3.0)
+        if self.kind == "tube":
+            return math.pi * max(0.0, self.r2 ** 2 - self.r1 ** 2) * (self.hi - self.lo)
+        if self.kind == "box":
+            return (self.a1 - self.a0) * (self.b1 - self.b0) * (self.hi - self.lo)
+        return self.vol
+
+    def mass_g(self):
+        return self.volume_mm3() * self.rho * 1e-6
+
+    def bbox(self):
+        if self.kind == "shell_half":
+            r = self.r_out
+            return ((-r, r), (-r, r), (self.lo, self.hi))
+        if self.kind == "band":
+            rad = math.sqrt(max(0.0, self.r2 ** 2 - min(abs(self.lo), abs(self.hi)) ** 2))
+            return ((-rad, rad), (-rad, rad), (self.lo, self.hi))
+        if self.kind == "tube":
+            if self.axis == "x":
+                return ((self.lo, self.hi), (-self.r2, self.r2), (-self.r2, self.r2))
+            return ((-self.r2, self.r2), (-self.r2, self.r2), (self.lo, self.hi))
+        if self.kind == "box":
+            return ((self.a0, self.a1), (self.b0, self.b1), (self.lo, self.hi))
+        if self.kind == "gear":
+            return ((-self.r2, self.r2), (-self.r2, self.r2), (self.lo, self.hi))
+        # spring: витки-торы вдоль x
+        pitch = (self.hi - self.lo) / max(1, self.coils)
+        x0 = self.lo + pitch / 2.0 - self.r_wire
+        x1 = self.hi - pitch / 2.0 + self.r_wire
+        rr = self.r_mean + self.r_wire
+        return ((x0, x1), (self.b0 - rr, self.b0 + rr), (self.a0 - rr, self.a0 + rr))
+
+    def as_dict(self):
+        d = asdict(self)
+        d.pop("env", None)      # габарит отдаётся ниже как env_mm
+        for key in ("lo", "hi", "r1", "r2", "a0", "a1", "b0", "b1", "r_out", "r_in",
+                    "r_wire", "r_mean", "vol", "module"):
+            d[key] = round(float(d[key]), 4)
+        d["rho"] = round(self.rho)
+        d["m_budget_g"] = round(self.m_budget_g, 4)
+        d["volume_mm3"] = round(self.volume_mm3(), 3)
+        d["mass_cad_g"] = round(self.mass_g(), 4)
+        d["bbox_mm"] = [[round(v, 4) for v in r] for r in self.bbox()]
+        d["env_mm"] = [[round(v, 4) for v in r] for r in self.env] if self.env else []
+        return d
+
+
+def _tube_r1(r2, m_g, rho, length):
+    """Внутренний радиус трубы из бюджета массы: r1 = sqrt(r2^2 - m/(rho*pi*L))."""
+    if length <= 0.0 or rho <= 0.0:
+        return 0.0
+    area = m_g / (rho * 1e-6) / length          # мм2 материала
+    if area <= 0.0:
+        return r2
+    return math.sqrt(max(0.0, r2 * r2 - area / math.pi))
+
+
+def _box_true(env_xyz, m_g, rho):
+    """Коробка по массе: тонкое измерение габарита сжимается (по центру).
+
+    Возвращает ((x0,x1),(y0,y1),(z0,z1)).  [выведено]
+    """
+    ext = [env_xyz[i][1] - env_xyz[i][0] for i in range(3)]
+    vol = ext[0] * ext[1] * ext[2]
+    f = 1.0
+    if vol > 0.0 and m_g > 0.0 and rho > 0.0:
+        f = min(1.0, m_g / (vol * rho * 1e-6))
+    k = min(range(3), key=lambda i: ext[i])     # тонкое измерение
+    c = 0.5 * (env_xyz[k][0] + env_xyz[k][1])
+    h = ext[k] * f
+    out = [list(env_xyz[i]) for i in range(3)]
+    out[k] = [c - h / 2.0, c + h / 2.0]
+    return tuple(tuple(v) for v in out)
+
+
+def gear_profile(r_pitch_mm, module_mm):
+    """Контур прямозубой шестерни: (точки [(x, y)], z, r_вершины, r_впадины).
+
+    Зуб — трапеция: половина шага 10° при z18, вершина уже впадины. Эвольвента
+    не строится: для компоновочного чертежа важен габарит и число зубьев.
+    """
+    teeth = int(round(2.0 * r_pitch_mm / module_mm))
+    r_a = r_pitch_mm + module_mm
+    r_f = r_pitch_mm - 1.25 * module_mm
+    pa = 2.0 * math.pi / teeth
+    pts = []
+    for k in range(teeth):
+        c = k * pa
+        for rr, d in ((r_f, -0.45 * pa), (r_a, -0.22 * pa),
+                      (r_a, 0.22 * pa), (r_f, 0.45 * pa)):
+            a = c + d
+            pts.append((rr * math.cos(a), rr * math.sin(a)))
+        for frac in (0.6, 0.85):                # дуга впадины до следующего зуба
+            a = c + 0.45 * pa + frac * (pa - 0.9 * pa)
+            pts.append((r_f * math.cos(a), r_f * math.sin(a)))
+    return pts, teeth, r_a, r_f
+
+
+def gear_area_mm2(r_pitch_mm, module_mm):
+    """Площадь контура шестерни по формуле шнурков (shoelace), мм2."""
+    pts = gear_profile(r_pitch_mm, module_mm)[0]
+    s = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        s += x0 * y1 - x1 * y0
+    return abs(s) / 2.0
+
+
+def _spring_wire_r(coil_od, turns, m_g, rho, length):
+    """Радиус провода пружины из массы: turns*2*pi^2*(od/2 - r)*r^2 = m/rho.
+
+    Виfтка — тор: V = 2*pi^2*R_mean*r^2, R_mean = od/2 - r. Левая часть монотонна
+    по r, поэтому бисекция; шаг витка length/turns проверяется отдельно.
+    """
+    target = m_g / (rho * 1e-6)                  # мм3
+    lo, hi = 1e-4, coil_od / 2.0 - 1e-4
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        v = turns * 2.0 * math.pi ** 2 * (coil_od / 2.0 - mid) * mid * mid
+        if v < target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _radial_shell(s):
+    """Полусферы оболочки с шовным вырезом: по телу на слой и полюс.
+
+    Шовный вырез — кольцевая ступенька на наружной поверхности у экватора:
+    глубина SEAM_BED/2 = 0.5 мм, ширина SEAM_BED = 1.0 мм. Она снимается только
+    с наружного слоя (PHEN); алюминиевый слой доходит до плоскости шва, поэтому
+    в вырезе видна его кромка — так шов и выглядит в сборке.
+    """
+    out = []
+    lm = mass.layer_masses_g(s)
+    ro = s.D_mm / 2.0
+    for i, (mat, t) in enumerate(s.layers):
+        ri = ro - t
+        for up in (1, -1):
+            out.append(RadialBody(
+                slug="shell-%s-%s" % ("up" if up > 0 else "low", mat.lower()),
+                name="оболочка %s %.1f мм (%s)" % (mat, t, "верх" if up > 0 else "низ"),
+                src="", body="stator", kind="shell_half",
+                mat=mat, rho=mass.material_rho(mat), m_budget_g=lm[i] / 2.0,
+                lo=0.0 if up > 0 else -ro, hi=ro if up > 0 else 0.0,
+                r_out=ro, r_in=ri, up=up, rebate=(i == 0)))
+        ro = ri
+    return out
+
+
+def _radial_ring(s):
+    """Половинки сферического пояса кольца Pb (шов 1 мм вычтен)."""
+    rh = mass.ring_half_height_mm(s)
+    bed = P.SEAM_BED_MM / 2.0
+    out = []
+    for lo, hi, tag, slug in ((-rh, -bed, "низ", "ballast-ring-low"),
+                              (bed, rh, "верх", "ballast-ring-high")):
+        out.append(RadialBody(slug=slug, name="кольцо Pb (%s)" % tag, src="",
+                              body="stator", kind="band", mat="PB", rho=P.PB_RHO,
+                              m_budget_g=mass.ring_g(s) / 2.0, lo=lo, hi=hi,
+                              r1=mass.ring_inner_r_mm(s), r2=mass.ring_outer_r_mm(s)))
+    return out
+
+
+def _radial_parts(s):
+    """Детали механизма из `mass.shapes()`: 11 позиций бюджета + ползун."""
+    shapes = {sh.name: sh for sh in mass.shapes(s)}
+    out = []
+
+    # --- груз-ползун: цилиндр Ø22 x 21.78 в ПАРКОВКЕ (центр в нуле); габарит
+    # mass.shapes — заметание по x ±22.94, поэтому env хранится отдельно.
+    sh = shapes["груз-ползун (заметание)"]
+    L, r2 = s.load_len_mm, mass.radial_load_r_mm(s)
+    out.append(RadialBody(
+        slug="load", name="груз-ползун Ø%.0f×%.2f" % (2.0 * r2, L), src=sh.src,
+        body="car", kind="tube", mat="STEEL", rho=sh.rho, m_budget_g=sh.m_g,
+        axis="x", lo=-L / 2.0, hi=L / 2.0,
+        r1=_tube_r1(r2, sh.m_g, sh.rho, L), r2=r2, env=_xyz(sh)))
+
+    # --- направляющая и каретка: трубы, стенка из массы
+    for name, slug, mach, body in (
+            ("направляющая Al Ø4", "guide", "направляющая Ø4", "stator"),
+            ("каретка Al Ø22", "carriage", "каретка Ø22", "car")):
+        sh = shapes[name]
+        (x0, x1), _, _ = _xyz(sh)
+        r2 = sh.r2
+        L = x1 - x0
+        out.append(RadialBody(
+            slug=slug, name=mach, src=sh.name, body=body, kind="tube",
+            mat=_mat_for(sh.rho), rho=sh.rho, m_budget_g=sh.m_g, axis="x",
+            lo=x0, hi=x1, r1=_tube_r1(r2, sh.m_g, sh.rho, L), r2=r2,
+            env=_xyz(sh)))
+
+    # --- магнит детента: кольцо на оси x, стенка из массы
+    sh = shapes["магнит детента"]
+    (x0, x1), _, _ = _xyz(sh)
+    out.append(RadialBody(
+        slug="detent", name="магнит детента", src=sh.name, body="car", kind="tube",
+        mat="MAG", rho=sh.rho, m_budget_g=sh.m_g, axis="x", lo=x0, hi=x1,
+        r1=_tube_r1(sh.r2, sh.m_g, sh.rho, x1 - x0), r2=sh.r2, env=_xyz(sh)))
+
+    # --- шестерня: настоящий зуб m0.5, z18; толщина из массы
+    sh = shapes["пинион m0.5 z18"]
+    (x0, x1), (y0, y1), (z0, z1) = _xyz(sh)
+    module = P.MS_RACK_PINION_MODULE
+    _, teeth, r_a, r_f = gear_profile(s.pinion_r_mm, module)
+    t_env = z1 - z0
+    area = gear_area_mm2(s.pinion_r_mm, module)
+    t = min(t_env, sh.m_g / (sh.rho * 1e-6 * area))
+    out.append(RadialBody(
+        slug="pinion", name="пинион m0.5 z%d" % teeth, src=sh.name, body="stator",
+        kind="gear", mat="STEEL", rho=sh.rho, m_budget_g=sh.m_g, axis="z",
+        lo=z0, hi=z0 + t, r1=r_f, r2=r_a, teeth=teeth, module=module,
+        vol=area * t, env=_xyz(sh)))
+
+    # --- пружины: два тела, витки-торы вдоль x, провод из массы
+    sh = shapes["пружина возврата (2 шт)"]
+    out.extend(_spring_bodies(s, sh))
+
+    # --- коробки: мотор, энкодер, батарея, плата, провод, рейка
+    for name, slug, mat, body, label in (
+            ("рейка стальная m0.5", "rack", "STEEL", "car",
+             "рейка m0.5 (брусок)"),
+            ("мотор N20 (радиальный)", "motor", "MOTOR", "stator", "мотор N20"),
+            ("энкодер AS5600 (радиальный)", "encoder", "MISC", "stator",
+             "энкодер AS5600"),
+            ("батарея 1S 200 мА·ч (радиальная)", "battery", "BATT", "stator",
+             "батарея 1S 200 мА·ч"),
+            ("плата ESP32-C3, IMU, DRV8833 (радиальная)", "pcb", "PCB", "stator",
+             "плата ESP32-C3"),
+            ("провод, разъём, клей, крепёж (радиальный)", "wiring", "MISC", "stator",
+             "провод и крепёж")):
+        sh = shapes[name]
+        box = _box_true(_xyz(sh), sh.m_g, sh.rho)
+        out.append(RadialBody(
+            slug=slug, name=label, src=sh.name, body=body, kind="box", mat=mat,
+            rho=sh.rho, m_budget_g=sh.m_g, axis=sh.axis,
+            a0=box[0][0], a1=box[0][1], b0=box[1][0], b1=box[1][1],
+            lo=box[2][0], hi=box[2][1], env=_xyz(sh)))
+    return out
+
+
+def _spring_bodies(s, sh):
+    """Две пружины возврата: витки-торы вдоль x в кармане снизу.
+
+    Габарит `mass.shapes` — коробка 16x16x4 (карман). Ось пружины — x (ход
+    ползуна), диаметр витка — тонкое измерение кармана (4 мм), центры по y —
+    ±0.75·диаметр, число витков — `params.RADIAL_SPRING_TURNS`.
+    """
+    (x0, x1), (y0, y1), (z0, z1) = _xyz(sh)
+    length = x1 - x0
+    coil_od = min(y1 - y0, z1 - z0)
+    coils = int(P.RADIAL_SPRING_TURNS)
+    each = sh.m_g / 2.0
+    r_w = _spring_wire_r(coil_od, coils, each, 7850.0, length)
+    r_mean = coil_od / 2.0 - r_w
+    zc = 0.5 * (z0 + z1)
+    yc = 0.75 * coil_od
+    out = []
+    for k, y in enumerate((-yc, yc)):
+        out.append(RadialBody(
+            slug="spring-%d" % (k + 1), name="пружина возврата %d (витков %d)" % (k + 1, coils),
+            src=sh.name, body="stator", kind="spring", mat="STEEL", rho=7850.0,
+            m_budget_g=each, axis="x", lo=x0, hi=x1, a0=zc, b0=y,
+            coils=coils, r_wire=r_w, r_mean=r_mean, r_out=r_mean + r_w,
+            vol=coils * 2.0 * math.pi ** 2 * r_mean * r_w * r_w, env=_xyz(sh)))
+    return out
+
+
+def radial_bodies(spec=None):
+    """Все тела радиальной модели: 4 полусферы + кольцо + 15 деталей.  [выведено]"""
+    s = _radial_spec(spec)
+    return tuple(_radial_shell(s) + _radial_ring(s) + _radial_parts(s))
+
+
+def radial_mates(spec=None):
+    """Объявленные посадки радиального узла: пары slug'ов из `mass.mates()`."""
+    s = _radial_spec(spec)
+    by_src = {}
+    for b in radial_bodies(s):
+        if b.src:
+            by_src.setdefault(b.src, []).append(b.slug)
+    # ползун — не позиция бюджета (`load_g`), но в `mass.mates()` он назван по
+    # своему габариту: без этой строки все его посадки выпадают
+    by_src.setdefault("груз-ползун (заметание)", []).append("load")
+    out = set()
+    for a, b in mass.mates(s):
+        for x in by_src.get(a, ()):
+            for y in by_src.get(b, ()):
+                if x != y:
+                    out.add(frozenset((x, y)))
+    # Слои оболочки склеены: PHEN 32.5..34 лежит НА Al 30..32.5 (общая
+    # поверхность r=32.5), полусферы сходятся по плоскости шва z=0. В
+    # `mass.mates()` этих пар нет — mass не делит оболочку на слои, — но в CAD
+    # это контакт по построению, а не интерференция и не «зазор 0».
+    for mat, _t in s.layers:
+        m = mat.lower()
+        out.add(frozenset(("shell-up-%s" % m, "shell-low-%s" % m)))
+    for up in ("up", "low"):
+        out.add(frozenset(("shell-%s-phen" % up, "shell-%s-al" % up)))
+    return tuple(sorted(tuple(sorted(p)) for p in out))
+
+
+def radial_verify(bs, spec=None):
+    """Инварианты тел: состав, масса, габарит в полости, посадки.  [выведено]"""
+    s = _radial_spec(spec)
+    errs = []
+    if not bs:
+        return ["пустая модель"]
+
+    # 1. состав: каждая позиция mass.shapes() представлена, лишних нет
+    want = {sh.src for sh in mass.shapes(s) if sh.src}
+    have = {b.src for b in bs if b.src}
+    if want != have:
+        errs.append("состав деталей не совпал: нет %r, лишние %r"
+                    % (sorted(want - have), sorted(have - want)))
+    # 2. полусферы: по одной на слой и полюс
+    halves = [b for b in bs if b.kind == "shell_half"]
+    if len(halves) != 2 * len(s.layers):
+        errs.append("полусфер %d, ожидалось %d" % (len(halves), 2 * len(s.layers)))
+    # 3. масса: тела + шов против номинала (окно TOL_TOTAL_G = 0.5 г)
+    total = math.fsum(b.mass_g() for b in bs) + mass.seam_g(s)
+    if abs(total - s.M_g) > TOL_TOTAL_G:
+        errs.append("масса CAD %.3f г + шов %.3f г = %.3f г, номинал %.1f г"
+                    % (math.fsum(b.mass_g() for b in bs), mass.seam_g(s), total, s.M_g))
+    # 4. каждая деталь в своём окне против бюджета
+    for b in bs:
+        if b.m_budget_g <= 0.0:
+            continue
+        if abs(b.mass_g() - b.m_budget_g) > SLACK_PART * b.m_budget_g:
+            errs.append("%s: %.3f г по геометрии, %.3f г в бюджете"
+                        % (b.slug, b.mass_g(), b.m_budget_g))
+    # 5. тело не выходит за свой габарит из mass.shapes()
+    for b in bs:
+        if not b.env:
+            continue
+        if b.kind == "gear":
+            if not (b.env[2][0] - 1e-9 <= b.lo and b.hi <= b.env[2][1] + 1e-9):
+                errs.append("%s: толщина %.3f..%.3f вне габарита %r"
+                            % (b.slug, b.lo, b.hi, b.env[2]))
+            continue
+        if not _inside(b.bbox(), b.env, tol=1e-6):
+            errs.append("%s: габарит CAD %r не влезает в габарит mass.shapes %r"
+                        % (b.slug, b.bbox(), b.env))
+    # 6. геометрическая компоновка — тем же источником, что geom.py
+    rep = mass.layout(s, clearance_mm=0.0)
+    if not rep.assembles:
+        errs.append("geom.py: пересечения тел %r" % (rep.body_cross,))
+    return errs
+
+
+def radial_model(spec=None):
+    """Инварианты радиальной модели без OCP: тела и суммы.  [выведено]"""
+    s = _radial_spec(spec)
+    bs = radial_bodies(s)
+    total = math.fsum(b.mass_g() for b in bs)
+    return {
+        "model": RADIAL_MODEL,
+        "spec": s.key,
+        "rev": P.REV,
+        "date": P.DATE,
+        "d_mm": s.D_mm,
+        "m_g": s.M_g,
+        "r_in_mm": mass.inner_r_mm(s),
+        "stroke_mm": s.stroke_mm,
+        "bodies": [b.as_dict() for b in bs],
+        "totals": {
+            "bodies": len(bs),
+            "mass_model_g": round(total, 3),
+            "seam_g": round(mass.seam_g(s), 3),
+            "mass_with_seam_g": round(total + mass.seam_g(s), 3),
+            "closure_g": round(total + mass.seam_g(s) - s.M_g, 4),
+            "cavity_mm3": round(4.0 / 3.0 * math.pi * mass.inner_r_mm(s) ** 3, 1),
+            "solid_sum_mm3": round(math.fsum(b.volume_mm3() for b in bs), 1),
+            "interior_sum_mm3": round(math.fsum(b.volume_mm3() for b in bs
+                                                if b.kind != "shell_half"), 1),
+            "mechanism_g": round(math.fsum(p.m_g for p in s.parts), 2),
+        },
+        "mates": [list(p) for p in radial_mates(s)],
+        "errors": radial_verify(bs, s),
+    }
+
+
+def radial_check(doc, spec=None):
+    """Сверить model.json радиальной модели с единым источником.  [выведено]"""
+    s = _radial_spec(spec)
+    errs = []
+    fresh = radial_bodies(s)
+    got = doc.get("bodies") or []
+    if len(got) != len(fresh):
+        errs.append("тел в модели %d, по params.py %d" % (len(got), len(fresh)))
+    by_slug = {b["slug"]: b for b in got}
+    for want in fresh:
+        have = by_slug.get(want.slug)
+        if have is None:
+            errs.append("нет тела %s (%s)" % (want.slug, want.name))
+            continue
+        exp = want.as_dict()
+        for key, val in exp.items():
+            if key in ("rho", "m_budget_g", "volume_mm3", "mass_cad_g"):
+                if abs(float(have.get(key, 0)) - float(val)) > 1e-3 * max(1.0, abs(val)):
+                    errs.append("%s.%s: %r в модели, %r по params.py"
+                                % (want.slug, key, have.get(key), val))
+            elif isinstance(val, (int, float)):
+                if abs(float(have.get(key, 0)) - float(val)) > 2e-3:
+                    errs.append("%s.%s: %.4f в модели, %.4f по params.py"
+                                % (want.slug, key, float(have.get(key, 0)), val))
+            elif isinstance(val, list) and val and isinstance(val[0], list):
+                flat_w = [x for r in val for x in r]
+                flat_h = [x for r in (have.get(key) or []) for x in r]
+                if len(flat_w) != len(flat_h) or any(
+                        abs(a - b) > 2e-3 for a, b in zip(flat_w, flat_h)):
+                    errs.append("%s.%s: %r в модели, %r по params.py"
+                                % (want.slug, key, have.get(key), val))
+            elif val != have.get(key):
+                errs.append("%s.%s: %r в модели, %r по params.py"
+                            % (want.slug, key, have.get(key), val))
+
+    tot = doc.get("totals") or {}
+    fresh_tot = radial_model(s)["totals"]
+    # суммы считаются детерминированно, поэтому допуск абсолютный: 0.05 г на
+    # массу (это уже 20% окна 0.5 г) и 0.01 г на замыкание
+    for key in ("bodies", "mass_model_g", "seam_g", "mass_with_seam_g", "closure_g"):
+        tol_tot = 0.01 if key == "closure_g" else 0.05
+        if abs(float(tot.get(key, 0)) - float(fresh_tot[key])) > tol_tot:
+            errs.append("итог %s: %r в модели, %r по params.py"
+                        % (key, tot.get(key), fresh_tot[key]))
+    if abs(float(tot.get("closure_g", 9.0))) > TOL_TOTAL_G:
+        errs.append("замыкание %.3f г вышло из окна %.1f г"
+                    % (float(tot.get("closure_g", 0.0)), TOL_TOTAL_G))
+    if tot.get("bodies") != len(fresh):
+        errs.append("счётчик тел %r" % (tot.get("bodies"),))
+    if not doc.get("checks", {}).get("interference") == []:
+        errs.append("интерференций должно быть ноль: %r"
+                    % (doc.get("checks", {}).get("interference"),))
+    if doc.get("spec") != s.key:
+        errs.append("модель собрана для %r, артикул %r" % (doc.get("spec"), s.key))
+    if doc.get("rev") != P.REV:
+        errs.append("ревизия модели %r, в params.py %r" % (doc.get("rev"), P.REV))
+    if fresh:
+        from dataclasses import fields as _fields
+        names = {f.name for f in _fields(RadialBody)}
+        rebuilt = [RadialBody(**{k: v for k, v in bd.items() if k in names})
+                   for bd in got]
+        errs.extend(radial_verify(tuple(rebuilt), s))
+    return errs
+
+
+# --- радиальная модель: тела, экспорт, проверки -----------------------------
+
+def _bbox_opt(shape, ocp):
+    """Точный габарит (AddOptimal): у тора обычный Bnd_Box шире на 0.17 мм на
+    контрольных точках, и проверка «ядро против формулы» ложно падала."""
+    box = ocp["Bnd_Box"]()
+    ocp["BRepBndLib"].AddOptimal_s(shape, box, False, False)
+    lo, hi = box.CornerMin(), box.CornerMax()
+    return [[lo.X(), lo.Y(), lo.Z()], [hi.X(), hi.Y(), hi.Z()]]
+
+
+def _cyl_axis(ocp, axis, lo, hi, r):
+    """Цилиндр r вдоль `axis` от lo до hi (радиальные тела живут и по x)."""
+    org = {"x": (lo, 0.0, 0.0), "y": (0.0, lo, 0.0), "z": (0.0, 0.0, lo)}[axis]
+    d = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}[axis]
+    return ocp["BRepPrimAPI_MakeCylinder"](
+        ocp["gp_Ax2"](ocp["gp_Pnt"](*org), ocp["gp_Dir"](*d)), r, hi - lo).Shape()
+
+
+def _rsolid(b, ocp):
+    """B-rep тело по размерам `RadialBody`. Единственное место геометрии OCP."""
+    Cut = ocp["BRepAlgoAPI_Cut"]
+    Pnt, Dir, Ax2, Trsf, Vec = (ocp["gp_Pnt"], ocp["gp_Dir"], ocp["gp_Ax2"],
+                               ocp["gp_Trsf"], ocp["gp_Vec"])
+    if b.kind == "shell_half":
+        sh = Cut(ocp["BRepPrimAPI_MakeSphere"](b.r_out).Shape(),
+                 ocp["BRepPrimAPI_MakeSphere"](b.r_in).Shape()).Shape()
+        # срезать противоположную полусферу: верх — оставить z >= 0, низ — z <= 0
+        box = (ocp["BRepPrimAPI_MakeBox"](Pnt(-300, -300, -300), 600, 600, 300)
+               if b.up > 0 else
+               ocp["BRepPrimAPI_MakeBox"](Pnt(-300, -300, 0), 600, 600, 300))
+        sh = Cut(sh, box.Shape()).Shape()
+        if b.rebate:
+            # шовный вырез: кольцевая ступенька на наружной поверхности у экватора
+            h = P.SEAM_BED_MM
+            ring = Cut(_cyl_axis(ocp, "z", -h / 2.0, h / 2.0, b.r_out + 1.0),
+                       _cyl_axis(ocp, "z", -h / 2.0, h / 2.0,
+                                 b.r_out - P.SEAM_DEPTH_MM)).Shape()
+            sh = Cut(sh, ring).Shape()
+        return sh
+    if b.kind == "band":
+        slab = ocp["BRepPrimAPI_MakeBox"](Pnt(-300, -300, b.lo), 600, 600,
+                                          b.hi - b.lo).Shape()
+        shell = ocp["BRepAlgoAPI_Common"](
+            ocp["BRepPrimAPI_MakeSphere"](b.r2).Shape(), slab).Shape()
+        return Cut(shell, _cyl_axis(ocp, "z", b.lo, b.hi, b.r1)).Shape()
+    if b.kind == "tube":
+        outer = _cyl_axis(ocp, b.axis, b.lo, b.hi, b.r2)
+        if b.r1 <= 0.0:
+            return outer
+        return Cut(outer, _cyl_axis(ocp, b.axis, b.lo, b.hi, b.r1)).Shape()
+    if b.kind == "box":
+        return ocp["BRepPrimAPI_MakeBox"](Pnt(b.a0, b.b0, b.lo),
+                                          b.a1 - b.a0, b.b1 - b.b0,
+                                          b.hi - b.lo).Shape()
+    if b.kind == "gear":
+        pts = gear_profile(b.r1 + 1.25 * b.module, b.module)[0]
+        poly = ocp["BRepBuilderAPI_MakePolygon"]()
+        for x, y in pts:
+            poly.Add(Pnt(x, y, 0.0))
+        poly.Close()
+        face = ocp["BRepBuilderAPI_MakeFace"](poly.Wire()).Face()
+        t = b.hi - b.lo
+        prism = ocp["BRepPrimAPI_MakePrism"](face, Vec(0, 0, t)).Shape()
+        tr = Trsf()
+        tr.SetTranslation(Vec(0, 0, b.lo))
+        return ocp["BRepBuilderAPI_Transform"](prism, tr, True).Shape()
+    if b.kind == "spring":
+        comp = ocp["TopoDS_Compound"]()
+        builder = ocp["BRep_Builder"]()
+        builder.MakeCompound(comp)
+        pitch = (b.hi - b.lo) / max(1, b.coils)
+        for i in range(b.coils):
+            x = b.lo + pitch * (i + 0.5)
+            builder.Add(comp, ocp["BRepPrimAPI_MakeTorus"](
+                Ax2(Pnt(x, b.b0, b.a0), Dir(1, 0, 0)), b.r_mean, b.r_wire).Shape())
+        return comp
+    raise ValueError("нет OCP-сборки для радиального kind %r" % b.kind)
+
+
+def _radial_printable_shell(s, ocp):
+    """Печатаемое тело оболочки: наружный слой целиком минус шовная канавка.
+
+    STEP отдаёт полусферы по отдельности (их печатают и склеивают), а STL —
+    одну замкнутую оболочку без внутреннего алюминия: иначе в файле оказались
+    бы совпадающие поверхности слоёв и проверка замкнутости стала бы ложной.
+    """
+    mat, t = s.layers[0]
+    ro = s.D_mm / 2.0
+    ri = ro - t
+    Cut = ocp["BRepAlgoAPI_Cut"]
+    sh = Cut(ocp["BRepPrimAPI_MakeSphere"](ro).Shape(),
+             ocp["BRepPrimAPI_MakeSphere"](ri).Shape()).Shape()
+    h = P.SEAM_BED_MM
+    ring = Cut(_cyl_axis(ocp, "z", -h / 2.0, h / 2.0, ro + 1.0),
+               _cyl_axis(ocp, "z", -h / 2.0, h / 2.0,
+                         ro - P.SEAM_DEPTH_MM)).Shape()
+    return Cut(sh, ring).Shape()
+
+
+def _write_all_radial_step(out, step_dir, shapes, names, ocp):
+    """STEP радиальной сборки и по деталям — за один форк."""
+    _rebuild_assembly_step(os.path.join(out, RADIAL_STEP_NAME), shapes, names,
+                           ocp, model=RADIAL_MODEL, strict=False)
+    for (b, sh), name in zip(shapes, names):
+        _write_step(os.path.join(step_dir, "%s.step" % b.slug), [sh], [name],
+                    ocp, model=RADIAL_MODEL, strict=False)
+
+
+def _radial_mesh_and_render(shell, shapes, ocp, scratch, stl, svg, svg_sec,
+                            png, png_sec):
+    """STL печатаемой оболочки + два SVG/PNG радиальной сборки."""
+    tris = _triangles(shell, 0.35, ocp)
+    _write_binary_stl(stl, tris, model=RADIAL_MODEL)
+    meshes, cut = [], []
+    for b, sh in shapes:
+        # у пружины тор Ø1.4: при angular 0.35 OCC даёт 2592 треугольника на
+        # виток (26k на пружину) и SVG пухнет до мегабайт. 1.0 рад — 338/виток,
+        # на глаз в PNG не отличить.
+        ang = 1.0 if b.kind == "spring" else 0.35
+        t = _triangles(sh, 0.35, ocp, ang)
+        color = MAT_COLOR.get(b.mat, "#888888")
+        if b.kind == "shell_half":
+            meshes.append((t, _rgb_scaled(color, 0.55), 0.10))
+        else:
+            meshes.append((t, color, 1.0))
+        cut.append((_triangles(_cut_half(sh, ocp), 0.35, ocp, ang), color))
+    _svg(svg, meshes, 35.0, 22.0,
+         "apool pyr68_radial: сборка, оболочка полупрозрачна")
+    _svg(svg_sec, cut, 90.0, 0.0,
+         "apool pyr68_radial: разрез по оси x (плоскость y=0)")
+    _png(svg, png)
+    _png(svg_sec, png_sec)
+    return _triangle_count(stl)
+
+
+def _radial_interference(step_dir, slugs, mates, ocp, report_path):
+    """Интерференции по ЭКСПОРТИРОВАННОЙ геометрии (перечитать STEP).
+
+    Возвращает (пересечения, мин. зазор вне посадок, пары посадок с зазором).
+    Пары с объёмом общего тела > 0.5 мм3 — пересечение; 0.5 мм3 при плотности
+    стали это 0.004 г, то есть заведомо не «допуск на касание».
+    """
+    import json as _json
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.IFSelect import IFSelect_RetDone
+    shp = {}
+    for slug in slugs:
+        reader = STEPControl_Reader()
+        if reader.ReadFile(os.path.join(step_dir, "%s.step" % slug)) != IFSelect_RetDone:
+            raise RuntimeError("не прочитался STEP %s" % slug)
+        reader.TransferRoots()
+        shp[slug] = reader.OneShape()
+    bbs = {k: tuple(zip(*_bbox_opt(v, ocp))) for k, v in shp.items()}
+    hits, fits, mate_gaps = [], [], []
+    best = (1e9, None)
+    for i, a in enumerate(slugs):
+        for b in slugs[i + 1:]:
+            if a.startswith("shell-") and b.startswith("shell-"):
+                # Оболочка в спецификации — ОДНА деталь: слои PHEN/Al склеены,
+                # полусферы сходятся по шву z=0. Между собой они касаются
+                # поверхностями и рёбрами по построению, поэтому пара слой-слой
+                # не проверяется ни на интерференцию, ни на зазор.
+                continue
+            pair = sorted((a, b))
+            is_mate = tuple(pair) in mates
+            overlap = _bbox_overlap(bbs[a], bbs[b])
+            if overlap:
+                common = ocp["BRepAlgoAPI_Common"](shp[a], shp[b]).Shape()
+                vol = _volume_mm3(common, ocp)
+                if is_mate:
+                    # Объявленная посадка: `mass.mates()` — «пары габаритов,
+                    # которым стоять друг в друге можно». Каретка-обойма сидит
+                    # НА грузе, направляющая проходит СКВОЗЬ ползун: в чертеже
+                    # это перекрытие конструкции, а не столкновение. Проверка
+                    # интерференций поэтому идёт по парам ВНЕ посадок — ровно
+                    # так же, как `geom` считает пересечения тел.
+                    if vol > 0.5:
+                        fits.append({"a": pair[0], "b": pair[1],
+                                     "overlap_mm3": round(vol, 3)})
+                elif vol > 0.5:
+                    hits.append({"a": pair[0], "b": pair[1],
+                                 "overlap_mm3": round(vol, 3)})
+            if is_mate:
+                d = BRepExtrema_DistShapeShape(shp[a], shp[b])
+                d.Perform()
+                gap = d.Value() if d.IsDone() else -1.0
+                mate_gaps.append({"a": pair[0], "b": pair[1], "gap_mm": round(gap, 4)})
+            elif overlap:
+                d = BRepExtrema_DistShapeShape(shp[a], shp[b])
+                d.Perform()
+                if d.IsDone() and d.Value() < best[0]:
+                    best = (d.Value(), pair)
+    rep = {"interference": hits, "fits": fits, "mate_gaps": mate_gaps,
+           "min_clearance_mm": round(best[0], 4) if best[1] else None,
+           "min_clearance_pair": best[1]}
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(_json.dumps(rep, ensure_ascii=False))
+    return rep
+
+
+def _stl_read(stl_path):
+    """Треугольники двоичного STL -> список [(a,b,c)] точек (tuple float)."""
+    out = []
+    with open(stl_path, "rb") as f:
+        f.read(80)
+        n = int.from_bytes(f.read(4), "little")
+        for _ in range(n):
+            data = f.read(50)
+            vals = struct.unpack("<12fH", data)
+            out.append(((vals[3], vals[4], vals[5]), (vals[6], vals[7], vals[8]),
+                        (vals[9], vals[10], vals[11])))
+    return out
+
+
+def stl_stats(stl_path):
+    """Замкнутость и вырожденность STL: (треугольники, рёбра, открытые рёбра).
+
+    Каждое ребро замкнутой поверхности встречается ровно дважды. Вершины
+    округляются до 1e-5 мм: сетка OCC даёт одни и те же точки на общих рёбрах,
+    но после записи float32 это уже не гарантировано побитово.
+    """
+    tris = _stl_read(stl_path)
+    edges = {}
+    zero = 0
+    for a, b, c in tris:
+        if _triangle_area2((a, b, c)) <= 0.0:
+            zero += 1
+        pts = [tuple(round(x, 5) for x in p) for p in (a, b, c)]
+        for i in range(3):
+            e = tuple(sorted((pts[i], pts[(i + 1) % 3])))
+            edges[e] = edges.get(e, 0) + 1
+    open_edges = sum(1 for n in edges.values() if n != 2)
+    return {"triangles": len(tris), "edges": len(edges),
+            "open_edges": open_edges, "degenerate": zero}
+
+
+def build_radial(spec=None, out="cad", verbose=True):
+    """Собрать радиальную модель, экспортировать STEP/STL/SVG/PNG, записать инварианты."""
+    s = _radial_spec(spec)
+    rd = os.path.join(out, "radial")
+    step_dir = os.path.join(rd, "step")
+    os.makedirs(step_dir, exist_ok=True)
+    ocp = _ocp()
+
+    bs = radial_bodies(s)
+    doc = radial_model(s)
+    if doc["errors"]:
+        raise RuntimeError("модель не сошлась с params.py:\n  "
+                           + "\n  ".join(doc["errors"]))
+    shapes = []
+    for b in bs:
+        sh = _rsolid(b, ocp)
+        vol = _volume_mm3(sh, ocp)
+        if abs(vol - b.volume_mm3()) > max(0.05, TOL_KERNEL * b.volume_mm3()):
+            raise RuntimeError("объём %s: ядро %.3f, формула %.3f"
+                               % (b.slug, vol, b.volume_mm3()))
+        bb = _bbox_opt(sh, ocp)
+        # у шестерни габарит формулы — окружность по вершинам зубьев, а
+        # полигон из дискретных точек всегда чуть уже: 0.08 мм это покрывает
+        tol_bb = 0.08 if b.kind == "gear" else 0.02
+        for k in range(3):
+            lo_f, hi_f = b.bbox()[k]
+            if abs(bb[0][k] - lo_f) > tol_bb or abs(bb[1][k] - hi_f) > tol_bb:
+                raise RuntimeError("габарит ядра %s не совпал с формулой: %r vs %r"
+                                   % (b.slug, bb, b.bbox()))
+        shapes.append((b, sh))
+
+    names = ["%s (%s)" % (b.name, b.slug) for b, _ in shapes]
+    _silent(_write_all_radial_step, rd, step_dir, shapes, names, ocp)
+    for b in bs:
+        p = os.path.join(step_dir, "%s.step" % b.slug)
+        if not os.path.exists(p) or os.path.getsize(p) < 1000:
+            raise RuntimeError("STEP детали %s не создан" % b.slug)
+
+    shell = _radial_printable_shell(s, ocp)
+    stl = os.path.join(rd, RADIAL_STL_NAME)
+    svg = os.path.join(rd, RADIAL_SVG_NAME)
+    svg_sec = os.path.join(rd, RADIAL_SECTION_SVG_NAME)
+    png = os.path.join(rd, RADIAL_PNG_NAME)
+    png_sec = os.path.join(rd, RADIAL_SECTION_PNG_NAME)
+    _silent(_radial_mesh_and_render, shell, shapes, ocp, _scratch(),
+            stl, svg, svg_sec, png, png_sec)
+    stats = stl_stats(stl)
+    if stats["open_edges"] or stats["degenerate"]:
+        raise RuntimeError("STL не замкнут/вырожден: %r" % (stats,))
+    if stats["triangles"] < 500:
+        raise RuntimeError("STL подозрительно пуст: %r" % (stats,))
+
+    rep_path = os.path.join(_scratch(), "radial_interference.json")
+    mates = radial_mates(s)
+    _silent(_radial_interference, step_dir, [b.slug for b in bs], mates, ocp, rep_path)
+    with open(rep_path, encoding="utf-8") as f:
+        rep = json.load(f)
+    if rep["interference"]:
+        raise RuntimeError("интерференции по STEP: %r" % (rep["interference"],))
+
+    doc["totals"]["stl_triangles"] = stats["triangles"]
+    doc["checks"] = {
+        "interference": rep["interference"],
+        "fits": rep.get("fits", []),
+        "mates": rep["mate_gaps"],
+        "min_clearance_mm": rep["min_clearance_mm"],
+        "min_clearance_pair": rep["min_clearance_pair"],
+        "stl": stats,
+        "kernel_volume_max_dev": round(max(
+            abs(_volume_mm3(sh, ocp) - b.volume_mm3())
+            for b, sh in shapes), 4),
+    }
+    # объёмы ядра в документ (для отчёта): формула остаётся источником истины
+    for d, (b, sh) in zip(doc["bodies"], shapes):
+        d["volume_kernel_mm3"] = round(_volume_mm3(sh, ocp), 3)
+
+    files = {RADIAL_STEP_NAME: os.path.join(rd, RADIAL_STEP_NAME),
+             RADIAL_STL_NAME: stl, RADIAL_SVG_NAME: svg,
+             RADIAL_SECTION_SVG_NAME: svg_sec, RADIAL_PNG_NAME: png,
+             RADIAL_SECTION_PNG_NAME: png_sec}
+    for b in bs:
+        rel = os.path.join("step", "%s.step" % b.slug)
+        files[rel] = os.path.join(step_dir, "%s.step" % b.slug)
+
+    json_path = os.path.join(rd, DOC_NAME)
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1, sort_keys=True)
+        f.write("\n")
+    manifest = {}
+    for name, path in sorted(files.items()):
+        with open(path, "rb") as f:
+            data = f.read()
+        manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(),
+                          "bytes": len(data)}
+    with open(json_path, "rb") as f:
+        data = f.read()
+    manifest[DOC_NAME] = {"sha256": hashlib.sha256(data).hexdigest(),
+                          "bytes": len(data)}
+    with open(os.path.join(rd, MANIFEST_NAME), "w", encoding="utf-8") as f:
+        json.dump({"model": RADIAL_MODEL, "spec": s.key, "rev": P.REV,
+                   "date": P.DATE, "step_header_time": "%sT00:00:00" % P.DATE,
+                   "files": manifest}, f, ensure_ascii=False, indent=1,
+                  sort_keys=True)
+        f.write("\n")
+    if verbose:
+        for name, meta in sorted(manifest.items()):
+            print("%-40s %8.1f КБ  %s" % (name, meta["bytes"] / 1024.0,
+                                          meta["sha256"][:12]))
+        print("масса CAD %.2f г + шов %.2f г = %.2f г (номинал %.1f г, окно %.1f)"
+              % (doc["totals"]["mass_model_g"], doc["totals"]["seam_g"],
+                 doc["totals"]["mass_with_seam_g"], s.M_g, TOL_TOTAL_G))
+        print("STL: %d треугольников, открытых рёбер %d, вырожденных %d"
+              % (stats["triangles"], stats["open_edges"], stats["degenerate"]))
+        print("интерференций %d, мин. зазор вне посадок %r мм (%r)"
+              % (len(rep["interference"]), rep["min_clearance_mm"],
+                 rep["min_clearance_pair"]))
+    return doc
+
+
 
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="3D-модель apool: сборка и экспорт")
     ap.add_argument("--out", default="cad")
-    ap.add_argument("--spec", default=DEFAULT_SPEC)
+    ap.add_argument("--spec", default=DEFAULT_SPEC,
+                    help="артикул: pyr68 (шарнир) | pyr68_radial (радиальный ход)")
     args = ap.parse_args(argv)
-    build(args.spec, args.out)
+    if args.spec == RADIAL_KEY:
+        # радиальная модель пишет в cad/radial/: файлы шарнира не трогаются
+        build_radial(args.spec, args.out)
+    else:
+        if args.spec != DEFAULT_SPEC:
+            raise SystemExit("для %r модель не собрана (есть %r и %r)"
+                             % (args.spec, DEFAULT_SPEC, RADIAL_KEY))
+        build(args.spec, args.out)
     return 0
 
 

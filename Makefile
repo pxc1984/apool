@@ -172,6 +172,7 @@ cad-clean:
 
 cad: $(CAD_PY)
 	PYTHONPATH=$(SRC) $(CAD_PY) -m apool.cad --out cad --spec pyr68
+	PYTHONPATH=$(SRC) $(CAD_PY) -m apool.cad --out cad --spec pyr68_radial
 
 $(CAD_PY): cad-requirements.txt
 	$(PYTHON) -m venv $(CAD_VENV)

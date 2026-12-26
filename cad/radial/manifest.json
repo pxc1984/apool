@@ -1,0 +1,113 @@
+{
+ "date": "2026-12-26",
+ "files": {
+  "apool-pyr68-radial-section.png": {
+   "bytes": 180217,
+   "sha256": "e90356c17b22985760edacd43a51d2371a681300cdb964a99dc4be711fcb5e42"
+  },
+  "apool-pyr68-radial-section.svg": {
+   "bytes": 675299,
+   "sha256": "d1ea0190f6132a2aacdc3b9cfa948be78bbafc5dc8c6b07bb38b6b71cff81c5c"
+  },
+  "apool-pyr68-radial.png": {
+   "bytes": 392396,
+   "sha256": "51db19909116017c73317b9f14a85e4b95700fd4865efecea7b930923a1826b1"
+  },
+  "apool-pyr68-radial.step": {
+   "bytes": 718418,
+   "sha256": "1355416cd074516c63b99639e19f26dd84ff91075a5eb495e68099315abcfc6f"
+  },
+  "apool-pyr68-radial.stl": {
+   "bytes": 107284,
+   "sha256": "124366ef47c1faff1d89c8516a8d6165b9cb6eb65705cdeb23d2c01ca1a41c0b"
+  },
+  "apool-pyr68-radial.svg": {
+   "bytes": 1297642,
+   "sha256": "00a23b66d657b5aa033a39589cbdb0f60703cad1a9ecd8a738eed47cae5a9e15"
+  },
+  "model.json": {
+   "bytes": 17760,
+   "sha256": "53f9f7f596f4da58b40f47d391df76e4408de74f015ff99e764893cfff1d7d5d"
+  },
+  "step/ballast-ring-high.step": {
+   "bytes": 9751,
+   "sha256": "4740809882196f996572a5d0e07ab73af438cabde06a0eda350c8ad29e6bb37a"
+  },
+  "step/ballast-ring-low.step": {
+   "bytes": 9786,
+   "sha256": "7b257e9c8556da2b427e0ed2e1746d7f8c3894e62be20ca2408d13fa144bd265"
+  },
+  "step/battery.step": {
+   "bytes": 15879,
+   "sha256": "ec6b73dc29178d36ce52c1e6100098281296b339b385575739870beaeb69bb0c"
+  },
+  "step/carriage.step": {
+   "bytes": 9428,
+   "sha256": "385741ab366c9f6b3a0f3c16e7a50efcfe0b54688ca3e8a07a27c7b7f1af3db4"
+  },
+  "step/detent.step": {
+   "bytes": 9408,
+   "sha256": "ac0642d2f6972a2c7b943731d8b6ff4c1a80e439c3002f5680c7e78ec5a419d0"
+  },
+  "step/encoder.step": {
+   "bytes": 15810,
+   "sha256": "ad6552c40876daa1e68cddd098b1279cf1fc745956719c8ea43011f1b85564f4"
+  },
+  "step/guide.step": {
+   "bytes": 9424,
+   "sha256": "03ff9147ee55ef2f1eb60d6aab08fb4ce50e63f67c08df9f5a3981c88c5cd957"
+  },
+  "step/load.step": {
+   "bytes": 5711,
+   "sha256": "65ad348405ea3321bc5e0a51bff80f7af6cd80dd9fa93480f4fdb9cbb48f8e0a"
+  },
+  "step/motor.step": {
+   "bytes": 15817,
+   "sha256": "dfd1380534c657c9c621a6a67cabc22f107faeba6204455249914f73323a73cc"
+  },
+  "step/pcb.step": {
+   "bytes": 15503,
+   "sha256": "3531c11ee2ebcc51f0c0d93c33871ff63a85526e854ebdd590942544e4faddcd"
+  },
+  "step/pinion.step": {
+   "bytes": 420353,
+   "sha256": "fc3a754ef74d1c0b7775b4ac564e151aa3727ba4c965627411f9b972ee035aa4"
+  },
+  "step/rack.step": {
+   "bytes": 15925,
+   "sha256": "e336a5c28ed98d2945ceb61ca8f801b1fd4d5fcd52e49a03b71b7682d916c195"
+  },
+  "step/shell-low-al.step": {
+   "bytes": 7223,
+   "sha256": "62d0653fac101cf53ee40906070b07419be932fdf5a42e287fd09869c5ff7a75"
+  },
+  "step/shell-low-phen.step": {
+   "bytes": 11156,
+   "sha256": "c5c006f81cb3ae0dd3de0a05f569b696f6398075f5b4b5bac70f25b7fc51dbbf"
+  },
+  "step/shell-up-al.step": {
+   "bytes": 7217,
+   "sha256": "ebecfc1150510f32227966aa49b66b44dc4578e9e111872e58e50934eeeabfa0"
+  },
+  "step/shell-up-phen.step": {
+   "bytes": 11150,
+   "sha256": "a734988b987e7b7abc71af212f914f039db9c7f927f51084d5cf49229c936a0b"
+  },
+  "step/spring-1.step": {
+   "bytes": 44156,
+   "sha256": "2e7a2416e599e3eaa61e2896f1ff66448d2440c0618333fa5b2aaebc6e2f37b5"
+  },
+  "step/spring-2.step": {
+   "bytes": 44116,
+   "sha256": "8c00fe4e074bc07a65c9be3cd49057863a1aed8b87b296126e0e208a7f7ccb8d"
+  },
+  "step/wiring.step": {
+   "bytes": 15826,
+   "sha256": "d4e54df11a2ae80e1f00ab48aff99b28537983f14c8e58ec320e4198b1069572"
+  }
+ },
+ "model": "apool-pyr68-radial",
+ "rev": "r3",
+ "spec": "pyr68_radial",
+ "step_header_time": "2026-12-26T00:00:00"
+}
