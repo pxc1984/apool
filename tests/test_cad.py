@@ -50,7 +50,14 @@ class ModelMatchesParamsTest(unittest.TestCase):
         parts = {p.name for p in SPEC.parts if "диск" not in p.name}
         self.assertTrue(parts.issubset(have), parts - have)
         self.assertIn("carrier", {b["slug"] for b in DOC["bodies"]})
-        self.assertIn("кольцо Pb", {b["name"] for b in DOC["bodies"]})
+        # кольцо — две половинки пояса (шов 1 мм вычтен), поэтому проверяем
+        # обе и то, что сумма их бюджетной массы равна кольцу из mass.py
+        names = {b["name"] for b in DOC["bodies"]}
+        self.assertIn("кольцо Pb (низ)", names)
+        self.assertIn("кольцо Pb (верх)", names)
+        halves = [b for b in DOC["bodies"] if b["name"].startswith("кольцо Pb")]
+        self.assertAlmostEqual(math.fsum(b["m_budget_g"] for b in halves),
+                               mass.ring_g(SPEC), delta=1e-6)
         self.assertIn("load-sector", {b["slug"] for b in DOC["bodies"]})
 
     def test_mass_closes_with_the_nominal(self):

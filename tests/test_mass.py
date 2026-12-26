@@ -487,21 +487,110 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertLessEqual(tol[0], win[0])
                 self.assertLessEqual(win[1], tol[1])
 
-    def test_speed_limit_follows_feasible_criterion(self):
+    def test_dead_zone_and_pose_coverage(self):
+        """Мёртвая зона одной оси — полоса ±11.6°, а не «одно направление».
+
+        Тяга поперёк оси ∝ |cos α|; нужно b_треб/202.91 = 0.201, то есть
+        α ≤ 78.4°. Значит вокруг перпендикуляра 2·11.6° = 23.2° из 180°, и
+        покрытие 87.1% поз. Угол инвариантен к кату и рысканию — довернуть
+        нечем (ревью it7, находка 1).
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                ratio = mass.far_offset_mm(s) / mass.SIM_ALONG_AXIS_MM
+                self.assertAlmostEqual(
+                    mass.dead_zone_deg(s),
+                    90.0 - math.degrees(math.acos(ratio)), places=12)
+                self.assertAlmostEqual(
+                    mass.pose_coverage(s),
+                    1.0 - 2.0 * mass.dead_zone_deg(s) / 180.0, places=12)
+        self.assertAlmostEqual(mass.dead_zone_deg(P.PYR68), 11.6, places=1)
+        self.assertAlmostEqual(mass.pose_coverage(P.PYR68), 0.871, places=3)
+        self.assertGreater(mass.pose_coverage(P.POOL57),
+                           mass.pose_coverage(P.PYR68))
+
+    def test_balance_sensitivity_and_v_min_range(self):
+        """e = 0.030 мм — номинал идеальной посадки; ошибки дают диапазон.
+
+        Груз 65 г на 0.1 мм от номинала добавляет 0.0231 мм, кольцо 63.8 г —
+        0.0227 мм; вместе e = 0.076 мм. v_min растёт как sqrt(e), поэтому
+        0.029 → 0.045 м/с, а не 0.075 (линейное масштабирование завышает в
+        sqrt(2.5) раза — ревью it7, находка 7).
+        """
+        s = P.PYR68
+        self.assertAlmostEqual(mass.balance_sensitivity_mm("load", 0.1, s),
+                               65.0 * 0.1 / 281.0, places=12)
+        self.assertAlmostEqual(mass.balance_sensitivity_mm("ring", 0.1, s),
+                               63.823 * 0.1 / 281.0, places=12)
+        e0, e1 = mass.com_offset_range_mm(s, 0.1)
+        self.assertAlmostEqual(e0, mass.com_offset_mm(s), places=12)
+        self.assertAlmostEqual(e1, 0.0760, places=3)
+        v0, v1 = mass.v_min_range_mps(s, 0.1)
+        self.assertAlmostEqual(v0, mass.v_min_for_e_mm(e0), places=12)
+        self.assertAlmostEqual(v1, 0.0453, places=3)
+        # v_min ∝ sqrt(e): проверка формы, а не только числа
+        self.assertAlmostEqual(v1 / v0, math.sqrt(e1 / e0), places=12)
+        self.assertLess(v1, 0.075)
+        # красная линия e = 0.2 мм
+        self.assertAlmostEqual(mass.v_min_for_e_mm(0.2), 0.0735, places=3)
+
+    def test_far_offset_comes_from_the_mouth_formula(self):
+        """b_треб выводится из полосы |3x−4y| ≤ 12a/L при e = 0, а не «6R/5».
+
+        Прежде `far_offset_mm` возвращал `1.2 * D/2`, а тест повторял 1.2 —
+        получалось утверждение, проверяющее само себя (ревью it7, находка 9).
+        Здесь b сверяется с направлением `AIM_DIR` и с формулой допуска: b —
+        это `_offset_from_e(0, R)`, то есть та же функция, что даёт границы.
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                R = s.D_mm / 2.0
+                b = mass.far_offset_mm(s)
+                # b = 2R·y, где y — вторая компонента направления линии центров
+                self.assertAlmostEqual(b, 2.0 * R * mass.AIM_DIR[1], places=12)
+                self.assertAlmostEqual(b, 2.0 * R * math.sin(math.atan(3.0 / 4.0)),
+                                       places=12)
+                self.assertAlmostEqual(b, mass._offset_from_e(0.0, R), places=12)
+                # b лежит ВНУТРИ полосы допуска, а не на её краю
+                lo, hi = mass.offset_tolerance_mm(s)
+                self.assertLess(lo, b)
+                self.assertLess(b, hi)
+        self.assertAlmostEqual(mass.far_offset_mm(P.PYR68), 40.80, places=2)
+        self.assertAlmostEqual(mass.far_offset_mm(P.POOL57), 34.29, places=2)
+
+    def test_speed_ceiling_follows_feasible_criterion(self):
         for s in BOTH:
             s_m, b_mm = mass.speed_limit_geometry(s)
             with self.subTest(article=s.key):
                 self.assertAlmostEqual(s_m, s.table_L_mm / 3000.0, places=12)
                 self.assertAlmostEqual(b_mm, mass.far_offset_mm(s), places=12)
-                v = mass.speed_limit_mps(s)
+                v = mass.speed_ceiling_mps(s)
                 self.assertAlmostEqual(
                     v, math.sqrt(500.0 * mass.accel_mps2(s) * s_m ** 2 / b_mm),
                     places=12)
                 # на границе критерий b ≤ 500·a·s²/v² обращается в равенство
                 cap = 500.0 * mass.accel_mps2(s) * s_m ** 2 / v ** 2
                 self.assertAlmostEqual(cap, b_mm, places=9)
-        self.assertAlmostEqual(mass.speed_limit_mps(P.PYR68), 3.040, places=3)
-        self.assertAlmostEqual(mass.speed_limit_mps(P.POOL57), 2.485, places=3)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68), 3.040, places=3)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.POOL57), 2.485, places=3)
+
+    def test_speed_estimate_is_below_ceiling_by_sim_ratio(self):
+        """Рабочая оценка = потолок · sqrt(0.664) и она НИЖЕ потолка.
+
+        Поправка 0.664 — из таблицы C sim/results.md (2.0 м/с: 99.9/149.4,
+        2.5 м/с: 63.0/95.6). Тест держит и число, и знак: оценка не может
+        оказаться выше потолка, иначе это снова «предел шара» из идеального
+        управления.
+        """
+        self.assertAlmostEqual(mass.SIM_OFFSET_RATIO, 0.664, places=3)
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                est = mass.speed_estimate_mps(s)
+                ceil = mass.speed_ceiling_mps(s)
+                self.assertAlmostEqual(est, ceil * math.sqrt(0.664), places=12)
+                self.assertLess(est, ceil)
+        self.assertAlmostEqual(mass.speed_estimate_mps(P.PYR68), 2.477, places=3)
+        self.assertAlmostEqual(mass.speed_estimate_mps(P.POOL57), 2.025, places=3)
 
 
 if __name__ == "__main__":

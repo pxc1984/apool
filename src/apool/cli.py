@@ -126,11 +126,20 @@ def report():
         add(f"  {lab:<38} {e_mm:>7.3f} {v_min:>11.3f}")
     add(f"  ниже v_min шар не держит линию; выше — катится и вынос оплачивается "
         f"на каждом обороте (ценой {mass.barrier_j(act)*1000:.2f} мДж)")
+    e0, e1 = mass.com_offset_range_mm(act, 0.1)
+    v0, v1 = mass.v_min_range_mps(act, 0.1)
+    add(f"  e без груза: {e0:.3f} мм номинал (точная посадка) -> {e1:.3f} мм "
+        f"при ошибках посадки груза и кольца по 0.10 мм")
+    add(f"  v_min без груза: {v0:.3f} -> {v1:.3f} м/с (v_min ~ sqrt(e))")
     add("")
     add("  ПРЕДЕЛ СКОРОСТИ (одно место расчёта: b ≤ 500·a·s²/v²)")
     s_m, b_mm = mass.speed_limit_geometry(act)
-    add(f"  s = {s_m*1000:.0f} мм (L/3), b_треб = {b_mm:.1f} мм (6R/5), "
-        f"a = {mass.accel_mps2(act):.3f} м/с² -> v_max = {mass.speed_limit_mps(act):.3f} м/с")
+    add(f"  s = {s_m*1000:.0f} мм (L/3), b_треб = {b_mm:.1f} мм (2R·y при e=0), "
+        f"a = {mass.accel_mps2(act):.3f} м/с²")
+    add(f"  потолок по тяге (100% тяги на всём подходе, недостижим) "
+        f"{mass.speed_ceiling_mps(act):.3f} м/с")
+    add(f"  рабочая оценка по симуляции (·sqrt({mass.SIM_OFFSET_RATIO:.3f})) "
+        f"{mass.speed_estimate_mps(act):.3f} м/с")
     add(f"  сверка: при 1.00 м/с смещение за путь {mass.correction_at_speed_mm(act):.0f} мм "
         f"(допуск {b_mm:.1f}); до допуска хватает пути "
         f"{mass.path_to_required_m(act):.2f} м")

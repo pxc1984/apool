@@ -51,6 +51,183 @@ def scan_stale(text):
     return out
 
 
+# ---------------------------------------------------------------------------
+# АДРЕСНЫЕ ПРОВЕРКИ: число ищется в СВОЕЙ строке таблицы или в паре
+# «подпись = число», а не подстрокой во всём файле.
+#
+# Ревью it7 (находки 5 и 8) показало, почему `assertIn(value, doc)` не работает:
+# подмена ОДНОЙ ячейки таблицы (e 0.030 -> 0.038, 0.591 -> 0.691) проходила при
+# зелёных тестах, потому что то же число встречалось где-то ещё. Здесь проверка
+# адресная: берётся строка таблицы с нужной подписью и сверяется её ячейка.
+
+def table_rows(text):
+    """[(номер строки, [ячейки])] для всех строк markdown-таблиц."""
+    out = []
+    for i, line in enumerate(text.split("\n"), 1):
+        s = line.strip()
+        if not s.startswith("|") or set(s) <= set("|-: "):
+            continue
+        out.append((i, [c.strip() for c in s.strip("|").split("|")]))
+    return out
+
+
+def rows_labelled(text, label):
+    """Строки таблиц, у которых первая ячейка РАВНА подписи (без регистра).
+
+    Равенство, а не вхождение: «момент» не должен цеплять «постоянная момента»
+    и «момент при полном выносе» — иначе проверка снова смотрит не туда.
+    """
+    low = label.lower().replace("*", "").strip()
+    return [(i, c) for i, c in table_rows(text)
+            if c[0].lower().replace("*", "").strip() == low]
+
+
+def numbers_in(cell):
+    """Все числа ячейки как float: «10 289» -> 10289.0, «39.40, 42.17» -> [39.4, 42.17]."""
+    c = cell.replace("\u00a0", " ").replace(" ", "")
+    return [float(x.replace(",", ".")) for x in re.findall(r"-?\d+(?:[.,]\d+)?", c)]
+
+
+def decimals_in(cell, idx):
+    """Сколько знаков после точки у `idx`-го числа ячейки (для допуска)."""
+    c = cell.replace("\u00a0", " ").replace(" ", "")
+    found = re.findall(r"-?\d+(?:[.,](\d+))?", c)
+    if idx >= len(found):
+        return 0
+    return len(found[idx])
+
+
+def cell_value(text, label, col, idx=0, where=0):
+    """Значение `idx`-го числа ячейки `col` строки таблицы с подписью `label`.
+
+    Возвращает (значение | None, допуск, причина отказа).
+    """
+    rows = rows_labelled(text, label)
+    if len(rows) <= where:
+        return None, 0.0, "нет строки таблицы с подписью %r" % label
+    line, cells = rows[where]
+    if col >= len(cells):
+        return None, 0.0, "строка %d: нет ячейки %d" % (line, col)
+    nums = numbers_in(cells[col])
+    if len(nums) <= idx:
+        return None, 0.0, "строка %d: в ячейке %r нет числа %d" % (line, cells[col], idx)
+    dec = decimals_in(cells[col], idx)
+    return nums[idx], 0.5 * 10 ** (-dec) + 1e-9, None
+
+
+def audit(text, checks):
+    """[(подпись, ожидалось, найдено, причина)] — расхождения адресных проверок.
+
+    `checks` — [(подпись, колонка, индекс числа в ячейке, ожидаемое, where)].
+    Допуск берётся из числа знаков в самой ячейке: 0.030 сверяется до 0.0005,
+    0.03 — до 0.005, 259 — до 0.5.
+    """
+    bad = []
+    for label, col, idx, want, where in checks:
+        got, tol, why = cell_value(text, label, col, idx, where)
+        if got is None:
+            bad.append((label, want, None, why))
+        elif abs(got - want) > tol:
+            bad.append((label, want, got, "число не совпало (допуск %.4g)" % tol))
+    return bad
+
+
+def readme_checks():
+    """Адресные числа README: (подпись, колонка, индекс, значение модели, where)."""
+    pyr, pool = P.PYR68, P.POOL57
+    e_load = mass.com_offset_states(pyr)[0][1]
+    v_load = mass.v_min_for_e_mm(e_load, pyr)
+    lo, hi = mass.offset_tolerance_mm(pyr)
+    return [
+        # сравнительная таблица артикулов: колонка 1 — пул, 2 — пирамида
+        ("вынос ЦМ груза", 1, 0, mass.max_offset_mm(pool), 0),
+        ("вынос ЦМ груза", 2, 0, mass.max_offset_mm(pyr), 0),
+        ("момент", 1, 0, mass.torque_nm(pool) * 1000.0, 0),
+        ("момент", 2, 0, mass.torque_nm(pyr) * 1000.0, 0),
+        ("разгон", 1, 0, mass.accel_mps2(pool), 0),
+        ("разгон", 2, 0, mass.accel_mps2(pyr), 0),
+        ("`I/(m·r²)`", 1, 0, mass.inertia_ratio(pool, "iso"), 0),
+        ("`I/(m·r²)`", 2, 0, mass.inertia_ratio(pyr, "iso"), 0),
+        ("e после подгонки, **без груза**", 1, 0, mass.com_offset_mm(pool), 0),
+        ("e после подгонки, **без груза**", 2, 0, mass.com_offset_mm(pyr), 0),
+        ("v_min остатка деталей, **без груза**", 1, 0,
+         mass.v_min_for_e_mm(mass.com_offset_mm(pool), pool), 0),
+        ("v_min остатка деталей, **без груза**", 2, 0,
+         mass.v_min_for_e_mm(mass.com_offset_mm(pyr), pyr), 0),
+        ("v_min с грузом на фиксированном плече", 1, 0,
+         mass.v_min_for_e_mm(mass.com_offset_states(pool)[0][1], pool), 0),
+        ("v_min с грузом на фиксированном плече", 2, 0, v_load, 0),
+        # таблица параметров Ø68
+        ("вынос центра масс груза", 1, 0, mass.max_offset_mm(pyr), 0),
+        ("момент при полном выносе", 1, 0, mass.torque_nm(pyr) * 1000.0, 0),
+        ("разгон", 1, 0, mass.accel_mps2(pyr), 1),      # вторая строка «разгон»
+        ("потолок сцепления", 1, 0, mass.slip_ceiling(), 0),
+        ("`I/(m·r²)`", 1, 0, mass.inertia_ratio(pyr, "iso"), 1),
+        ("кольцо балласта", 1, 0, mass.ring_g(pyr), 0),
+        ("кольцо балласта", 1, 1, mass.ring_r_mm(pyr), 0),
+        ("продольная тяга держится до", 1, 0, mass.hold_limit_mps(pyr), 0),
+        ("энергия правки (90°+90°)", 1, 0,
+         mass.energy_per_correction_j(pyr) * 1000.0, 0),
+        ("правок на заряд", 1, 0, mass.corrections_per_charge(pyr), 0),
+        ("остаточный вынос ЦМ e без подвижного груза", 1, 0,
+         mass.com_offset_mm(pyr), 0),
+        ("v_min остатка деталей без груза", 1, 0,
+         mass.v_min_for_e_mm(mass.com_offset_mm(pyr), pyr), 0),
+        ("e с текущим грузом", 1, 0, e_load, 0),
+        ("v_min с текущим грузом", 1, 0, v_load, 0),
+        ("b_треб / допуск", 1, 0, mass.far_offset_mm(pyr), 0),
+        ("b_треб / допуск", 1, 1, lo, 0),
+        ("b_треб / допуск", 1, 2, hi, 0),
+        ("потолок по тяге", 1, 0, mass.speed_ceiling_mps(pyr), 0),
+        ("рабочая оценка предела", 1, 0, mass.speed_estimate_mps(pyr), 0),
+    ]
+
+
+def design_checks():
+    """Адресные числа docs/design.md: колонка 1 — Ø68, 2 — Ø57.15."""
+    pyr, pool = P.PYR68, P.POOL57
+    return [
+        ("момент", 1, 0, mass.torque_nm(pyr) * 1000.0, 0),
+        ("момент", 2, 0, mass.torque_nm(pool) * 1000.0, 0),
+        ("разгон", 1, 0, mass.accel_mps2(pyr), 0),
+        ("разгон", 2, 0, mass.accel_mps2(pool), 0),
+        ("радиус кривизны на 1 м/с", 1, 0, mass.curvature_m(pyr, v=1.0), 0),
+        ("радиус кривизны на 1 м/с", 2, 0, mass.curvature_m(pool, v=1.0), 0),
+        ("смещение на метр пути", 1, 0, mass.correction_mm_per_m(pyr, v=1.0), 0),
+        ("смещение на метр пути", 2, 0, mass.correction_mm_per_m(pool, v=1.0), 0),
+        ("масса", 1, 0, mass.load_mass_g(pyr), 0),
+        ("масса", 2, 0, mass.load_mass_g(pool), 0),
+        ("вынос ЦМ `r_c`", 1, 0, mass.max_offset_mm(pyr), 0),
+        ("вынос ЦМ `r_c`", 2, 0, mass.max_offset_mm(pool), 0),
+        ("габарит", 1, 0, mass.load_envelope_mm(pyr), 0),
+        ("габарит", 2, 0, mass.load_envelope_mm(pool), 0),
+        ("площадь", 1, 0, mass.load_area_mm2(pyr), 0),
+        ("площадь", 2, 0, mass.load_area_mm2(pool), 0),
+        ("e без подвижного груза", 1, 0, mass.com_offset_mm(pyr), 0),
+        ("e без подвижного груза", 2, 0, mass.com_offset_mm(pool), 0),
+        ("v_min без подвижного груза", 1, 0,
+         mass.v_min_for_e_mm(mass.com_offset_mm(pyr), pyr), 0),
+        ("v_min без подвижного груза", 2, 0,
+         mass.v_min_for_e_mm(mass.com_offset_mm(pool), pool), 0),
+        ("кольцо Pb на экваторе", 1, 0, mass.ring_g(pyr), 0),
+        ("кольцо Pb на экваторе", 2, 0, mass.ring_g(pool), 0),
+        # сумма строк бюджета, а не номинал: в таблице стоит фактическая сумма
+        ("сумма деталей", 1, 0, sum(r[2] for r in mass.mass_budget(pyr)), 0),
+        ("сумма деталей", 2, 0, sum(r[2] for r in mass.mass_budget(pool)), 0),
+        ("оболочка", 1, 0, mass.shell_mass_g(pyr), 1),
+        ("оболочка", 2, 0, mass.shell_mass_g(pool), 1),
+    ]
+
+
+def e_claims(text):
+    """[(номер строки, значение)] для всех «e = X мм» в тексте."""
+    out = []
+    for i, line in enumerate(text.split("\n"), 1):
+        for m in re.finditer(r"e\s*=\s*(\d+(?:[.,]\d+)?)\s*мм", line):
+            out.append((i, float(m.group(1).replace(",", "."))))
+    return out
+
+
 class DocsNumbersTest(unittest.TestCase):
     def test_electrical_numbers_are_in_chain(self):
         doc = read("docs/chain.md")
@@ -71,56 +248,6 @@ class DocsNumbersTest(unittest.TestCase):
         self.assertIn(f"{control.gyro_clean_limit():.2f}", chain)       # 1.01
         self.assertIn("61.8", design)
         self.assertIn("0.425", design)
-
-    def test_mass_numbers_are_in_readme_and_design(self):
-        readme = read("README.md")
-        design = read("docs/design.md")
-        checks = {
-            readme: [
-                f"{mass.max_offset_mm():.2f} мм",                       # 12.05
-                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 7.68
-                f"{mass.accel_mps2():.3f} м/с²",                        # 0.554
-                f"{mass.inertia_ratio(axis='iso'):.3f}",                # 0.452
-                f"{mass.curvature_m(v=1.0):.2f} м",                     # 1.80
-                f"{mass.correction_mm_per_m(v=1.0):.0f} мм",            # 277
-                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 10 289
-                f"{mass.v_min_for_e_mm(mass.com_offset_states()[0][1]):.3f} м/с",
-                f"{mass.com_offset_states()[0][1]:.3f} мм",
-                f"{mass.standby_hours():.1f} ч",                        # 4.9
-                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.20
-                f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
-                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 259
-                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 25.1
-                f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 2.79
-                "$70",
-                f"{mass.far_offset_mm(P.PYR68):.1f} мм",                 # 40.8
-                f"{mass.speed_limit_mps():.3f} м/с",                    # 3.040 — из модели
-            ],
-            design: [
-                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 259
-                f"{mass.unbalance_gmm():.1f} г·мм",                     # 8.5
-                f"{mass.slip_ceiling():.2f} м/с²",                      # 1.96
-                f"{mass.flip_kinematics(v_bus=P.MS_BATT_V, angle_deg=180.0)[0]*1000:.0f} мс",  # 151
-                f"{mass.motor_stall_current_a(P.MS_BATT_V):.2f} А",     # 0.48
-                f"{mass.motor_r_ohm():.2f} Ом",                         # 7.65
-                f"{mass.load_envelope_mm():.2f}",                       # 26.19
-                f"{mass.ring_g():.2f}",                                 # 63.82
-                f"{mass.ring_r_mm():.1f}",                              # 27.9
-                "180°",
-                f"{mass.pendulum_omega_rad_s():.1f} рад/с",
-                f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.85
-                f"e без груза = {mass.com_offset_mm():.3f} мм",         # e = 0.030 мм
-                f"e с текущим грузом = {mass.com_offset_states()[0][1]:.3f} мм",  # 2.787
-                f"{mass.far_offset_mm(P.PYR68):.1f} мм",
-                f"{mass.offset_tolerance_mm(P.PYR68)[0]:.2f}, "
-                f"{mass.offset_tolerance_mm(P.PYR68)[1]:.2f}",         # 39.40, 42.17
-                f"{mass.speed_limit_mps():.3f}",                        # 3.040
-            ],
-        }
-        for doc, values in checks.items():
-            for value in values:
-                with self.subTest(value=value):
-                    self.assertIn(value, doc)
 
     def test_cost_has_labor_and_total(self):
         doc = read("docs/cost.md")
@@ -205,6 +332,144 @@ class DocsNumbersTest(unittest.TestCase):
         text = read("README.md") + read("build/report.txt")
         self.assertNotIn("активной коррекцией", text)
         self.assertNotIn("активная коррекция", text)
+
+
+class DocNumbersAddressTest(unittest.TestCase):
+    """Числа сверяются АДРЕСНО: строка таблицы или пара «подпись = число».
+
+    Ревью it7, находки 5 и 8: 42 проверки `assertIn(value, doc)` искали число во
+    всём файле, поэтому подмена одной ячейки (e 0.030 -> 0.038, 0.591 -> 0.691)
+    проходила при зелёных тестах. Здесь каждое число привязано к своей подписи,
+    а инъекция в тесте доказывает, что подмена ловится.
+    """
+
+    def test_readme_table_numbers_match_model(self):
+        bad = audit(read("README.md"), readme_checks())
+        self.assertEqual(bad, [], "README: " + repr(bad))
+
+    def test_design_table_numbers_match_model(self):
+        bad = audit(read("docs/design.md"), design_checks())
+        self.assertEqual(bad, [], "design: " + repr(bad))
+
+    def test_status_line_matches_model(self):
+        """Строка статуса — первое, что читает человек, и она была не связана ни с чем.
+
+        Ревью it7, находка 5: в README стояли ДВА разных e для одного шара —
+        0.038/0.033 в строке «статический баланс» и 0.030/0.029 в тексте, при
+        зелёных тестах. Здесь строка статуса сверяется с моделью по числам.
+        """
+        text = read("README.md")
+        lines = [l for l in text.split("\n") if l.startswith("- [x] статический баланс")]
+        self.assertEqual(len(lines), 1, "строка статуса о балансе должна быть одна")
+        line = lines[0]
+        e0 = mass.com_offset_mm(P.PYR68)
+        e_load = mass.com_offset_states(P.PYR68)[0][1]
+        v0 = mass.v_min_for_e_mm(e0, P.PYR68)
+        v_load = mass.v_min_for_e_mm(e_load, P.PYR68)
+        for want in (e0, e_load):
+            self.assertIn("%.3f" % want, line, line)
+        for want in (v0, v_load):
+            self.assertIn("%.3f" % want, line, line)
+        # и ни одного чужого e в строке статуса
+        self.assertEqual([round(v, 3) for _, v in e_claims(line)],
+                         [round(e0, 3), round(e_load, 3)])
+
+    def test_no_stale_e_for_the_active_ball(self):
+        """0.038 мм — e двухосной сборки; в README его быть не должно вовсе."""
+        readme = read("README.md")
+        self.assertNotIn("0.038", readme)
+        self.assertNotIn("0.033", readme)
+
+    def test_e_claims_are_model_values(self):
+        """Любое «e = X мм» вне исторического абзаца обязано быть числом модели."""
+        pyr, pool = P.PYR68, P.POOL57
+        allowed = set()
+        for s in (pyr, pool):
+            allowed.add(round(mass.com_offset_mm(s), 3))
+            allowed.add(round(mass.com_offset_states(s)[0][1], 3))
+            for e in mass.com_offset_range_mm(s, 0.1):
+                allowed.add(round(e, 3))
+            for e in mass.com_offset_range_mm(s, 0.25):
+                allowed.add(round(e, 3))
+        allowed.add(0.2)          # красная линия, [дано]
+        allowed.add(1.33)         # потолок трёхосной схемы, docs/decision.md [выведено]
+        for name in ("README.md", "docs/design.md", "docs/decision.md"):
+            text = read(name)
+            for para in text.split("\n\n"):
+                low = para.lower()
+                if any(word in low for word in MARKERS):
+                    continue      # исторический абзац: там числа прежних сборок
+                for line_no, value in e_claims(para):
+                    with self.subTest(doc=name, value=value):
+                        self.assertIn(round(value, 3), allowed,
+                                      f"{name}: e = {value} мм вне модели: {para[:160]}")
+
+    def test_readme_names_all_three_tolerances(self):
+        """Три допуска (1.38 / 1.1 / 0.11) — три разных вопроса, и все названы.
+
+        Ревью it7, находка 12: печаталось самое широкое число без указания
+        критерия. Здесь проверяется, что в README есть и полоса рта, и строгая
+        модель «шар в створе», и что они не равны.
+        """
+        text = read("README.md")
+        lo, hi = mass.offset_tolerance_mm(P.PYR68)
+        slo, shi = mass.offset_tolerance_mm(P.PYR68, strict_window=True)
+        self.assertIn("%.2f, %.2f" % (lo, hi), text)
+        self.assertIn("%.2f, %.2f" % (slo, shi), text)
+        self.assertIn("1.1 мм", text)          # симуляция по центру цели
+        self.assertLess(shi - slo, hi - lo)
+
+    def test_readme_states_dead_zone_from_model(self):
+        """Мёртвая зона в README — число модели, а не «одно направление»."""
+        text = read("README.md")
+        self.assertIn("%.1f°" % mass.dead_zone_deg(P.PYR68), text)
+        self.assertIn("%.1f%%" % (mass.pose_coverage(P.PYR68) * 100.0), text)
+
+    def test_single_number_substitution_is_caught(self):
+        """ИНЪЕКЦИЯ: подмена ОДНОГО числа в таблице обязана уронить проверку.
+
+        Это и есть доказательство, что проверки адресные. Каждая подмена —
+        ровно одна ячейка; всё остальное в файле остаётся верным.
+        """
+        readme = read("README.md")
+        design = read("docs/design.md")
+        self.assertEqual(audit(readme, readme_checks()), [])
+        self.assertEqual(audit(design, design_checks()), [])
+        cases = [
+            ("README.md", readme, readme_checks(),
+             "| 0.030 мм (|U| = 8.5 г·мм, осевой)", "| 0.038 мм (|U| = 8.5 г·мм, осевой)"),
+            ("README.md", readme, readme_checks(),
+             "| 0.274 м/с (в том числе без питания)", "| 0.260 м/с (в том числе без питания)"),
+            ("README.md", readme, readme_checks(),
+             "| 40.8 мм / [39.40, 42.17] мм", "| 41.8 мм / [39.40, 42.17] мм"),
+            ("README.md", readme, readme_checks(),
+             "| 3.040 м/с (100% тяги", "| 3.140 м/с (100% тяги"),
+            ("README.md", readme, readme_checks(),
+             "| 63.82 г Pb на r = 27.9 мм", "| 63.82 г Pb на r = 26.9 мм"),
+            ("docs/design.md", design, design_checks(),
+             "| разгон | 0.554 м/с² | 0.591 м/с² |", "| разгон | 0.554 м/с² | 0.691 м/с² |"),
+            ("docs/design.md", design, design_checks(),
+             "| e без подвижного груза | 0.030 мм | 0.177 мм |",
+             "| e без подвижного груза | 0.038 мм | 0.177 мм |"),
+            ("docs/design.md", design, design_checks(),
+             "| момент | 7.68 мН·м | 4.03 мН·м |", "| момент | 7.86 мН·м | 4.03 мН·м |"),
+        ]
+        for name, text, checks, old, new in cases:
+            with self.subTest(doc=name, old=old):
+                self.assertIn(old, text)
+                mutated = text.replace(old, new, 1)
+                self.assertNotEqual(mutated, text)
+                self.assertTrue(audit(mutated, checks),
+                                f"{name}: подмена {old!r} -> {new!r} не поймана")
+
+    def test_audit_catches_missing_row(self):
+        """Пропавшая строка таблицы — тоже расхождение, а не «нет числа — нет проверки»."""
+        text = read("README.md")
+        stripped = "\n".join(l for l in text.split("\n")
+                             if not l.startswith("| v_min с текущим грузом"))
+        self.assertNotEqual(stripped, text)
+        bad = audit(stripped, readme_checks())
+        self.assertTrue(any("v_min с текущим грузом" == b[0] for b in bad), bad)
 
 
 if __name__ == "__main__":

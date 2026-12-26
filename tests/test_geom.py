@@ -134,23 +134,100 @@ class SingleAxisAssemblesTest(unittest.TestCase):
                     self.assertLess(sh.corner_mm(), r_in + 1e-9, sh.name)
 
     def test_mass_fits_its_own_envelope(self):
-        """«3.0 г на диск» — это не половина диска: масса сверяется с габаритом."""
+        """Масса сверяется с габаритом: 1.02 для выведенных, 1.15 для [дано]."""
         for s in BOTH:
             with self.subTest(article=s.key):
                 for sh in mass.shapes(s):
                     if sh.m_g <= 0.0:
                         continue
-                    self.assertLessEqual(sh.m_g, sh.mass_capacity_g() * 1.15,
+                    lim = sh.mass_capacity_g() * (sh.slack or 1.02)
+                    self.assertLessEqual(sh.m_g, lim,
                                          "%s: %.2f г в %.2f г габарита"
                                          % (sh.name, sh.m_g, sh.mass_capacity_g()))
 
-    def test_ballast_ring_sits_outside_the_load_sweep(self):
+    def test_overweight_part_is_caught(self):
+        """Инъекция +20% в деталь обязана попасть в thin_shapes.
+
+        Проверка массы в габарите была мертва дважды: множитель ×1000 (it8) и
+        слэк 1.15, который пропускал перевес 6.3% (ревью it7, находка 4).
+        Здесь инъекция в мотор — деталь с паспортной массой 10.0 г и
+        габаритом 12×10×24 мм (ёмкость 10.08 г): её допуск 1.15, и +20% его
+        пробивает.
+        """
+        s = P.PYR68
+        shapes = list(mass.shapes(s))
+        idx = next(i for i, sh in enumerate(shapes) if sh.name == "мотор N20")
+        shapes[idx] = geom.replace(shapes[idx], m_g=shapes[idx].m_g * 1.20)
+        rep = geom.check_layout(shapes, mass.inner_r_mm(s), mass.mates(s),
+                                mass_slack=1.02, clearance=0.25)
+        self.assertEqual([n for n, _, _ in rep.thin_shapes], ["мотор N20"])
+        self.assertFalse(rep.assembles)
+
+    def test_disc_envelope_is_the_full_disc(self):
+        """Диск: габарит — полный диск, деталь занимает 30..90% его.
+
+        fill=0.5 («полдиска») делал ёмкость 2.823 г при массе 3.0 г, то есть
+        перевес 6.3% на ровном месте. Полный диск Ø68 — 5.65 г, деталь 3.0 г.
+        """
         for s in BOTH:
             with self.subTest(article=s.key):
-                ring = _by_name(mass.shapes(s), "кольцо Pb")
+                disc = _by_name(mass.shapes(s), "диск #1 (заметание)")
+                self.assertEqual(disc.fill, 1.0)
+                frac = disc.m_g / disc.mass_capacity_g()
+                self.assertGreater(frac, 0.30)
+                self.assertLess(frac, 0.90)
+
+    def test_ballast_ring_sits_outside_the_load_sweep(self):
+        """Кольцо — сферический пояс с зазором 0.25 мм к грузу и к стенке.
+
+        Прямоугольный аннуль той же массы упирался в стенку углом: 29.902 при
+        R_in = 30.00, зазор 0.098 мм — меньше допусков полости и кольца
+        (ревью it7, находка 3). Здесь зазор проверяется как число, а не как
+        «на глаз»: r1 − r2_груза и R_in − r2.
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
                 load = _by_name(mass.shapes(s), "груз-сектор #1 (заметание)")
-                self.assertGreater(ring.r1, load.r2)
-                self.assertLess(ring.r2, mass.inner_r_mm(s))
+                for tag in ("низ", "верх"):
+                    ring = _by_name(mass.shapes(s), "кольцо Pb (%s)" % tag)
+                    self.assertEqual(ring.kind, "band")
+                    self.assertAlmostEqual(ring.r1 - load.r2,
+                                           mass.RING_CLEARANCE_MM, places=9)
+                    self.assertAlmostEqual(mass.inner_r_mm(s) - ring.r2,
+                                           mass.RING_CLEARANCE_MM, places=9)
+                    # угол пояса лежит на сфере, а не выходит за неё
+                    self.assertAlmostEqual(ring.corner_mm(), ring.r2, places=9)
+
+    def test_ring_does_not_stand_on_the_seam_plane(self):
+        """Шов 1 мм имеет массу и теперь имеет место: кольцо начинается на ±0.5 мм."""
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                bed = mass.SEAM_BED_MM / 2.0
+                low = _by_name(mass.shapes(s), "кольцо Pb (низ)")
+                up = _by_name(mass.shapes(s), "кольцо Pb (верх)")
+                self.assertAlmostEqual(low.hi, -bed, places=9)
+                self.assertAlmostEqual(up.lo, bed, places=9)
+                self.assertLess(low.lo, low.hi)
+                self.assertGreater(up.hi, up.lo)
+
+    def test_ring_mass_fits_the_belt_with_the_model_clearance(self):
+        """Кольцо влезает в пояс при норме 0.25 мм, и это НЕ тавтология.
+
+        Предел — геометрия пояса (h_max = sqrt(R_out² − r_in²)), а не масса:
+        ёмкость 133.6 г при кольце 63.8 г. Прямоугольная модель при той же
+        норме 0.25 мм давала 51.94 г, то есть бюджет терял 11.9 г.
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                cap = mass.ring_capacity_g(s)
+                self.assertGreater(cap, mass.ring_g(s))
+                self.assertGreater(mass.ring_half_height_mm(s),
+                                   mass.SEAM_BED_MM / 2.0)
+                self.assertLess(mass.ring_half_height_mm(s),
+                                math.sqrt(mass.ring_outer_r_mm(s) ** 2
+                                          - mass.ring_inner_r_mm(s) ** 2))
+        self.assertAlmostEqual(mass.ring_capacity_g(P.PYR68), 133.6, places=1)
+        self.assertAlmostEqual(mass.ring_half_height_mm(P.PYR68), 5.046, places=3)
 
     def test_load_sweep_is_a_full_ring(self):
         """Сектор 176.6° + переворот 180° = 356.6°: заметание — почти полное кольцо."""

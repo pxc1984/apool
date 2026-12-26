@@ -58,11 +58,21 @@ class Prism:
     m_g: float = 0.0     # г, масса детали из бюджета
     rho: float = 0.0     # кг/м3, плотность материала детали
     src: str = ""        # имя детали в бюджете масс; пусто — габарит-обобщение
+    slack: float = 0.0   # свой допуск сверки массы с габаритом; 0 — общий
 
     # --- элементарные величины -------------------------------------------------
     def volume_mm3(self):
         """Объём габарита (габарит заметания), мм3.  [выведено]"""
         h = max(0.0, self.hi - self.lo)
+        if self.kind == "band":
+            # сферический пояс: наружная поверхность — сфера r2, внутренняя —
+            # цилиндр r1, вдоль оси lo..hi.  V = π∫(r2² − z² − r1²)dz
+            h_lim = math.sqrt(max(0.0, self.r2 ** 2 - self.r1 ** 2))
+            lo, hi = max(self.lo, -h_lim), min(self.hi, h_lim)
+            if hi <= lo:
+                return 0.0
+            return math.pi * ((self.r2 ** 2 - self.r1 ** 2) * (hi - lo)
+                              - (hi ** 3 - lo ** 3) / 3.0)
         if self.kind == "annulus":
             return math.pi * max(0.0, self.r2 ** 2 - self.r1 ** 2) * h
         return max(0.0, self.a1 - self.a0) * max(0.0, self.b1 - self.b0) * h
@@ -79,7 +89,9 @@ class Prism:
 
     def corner_mm(self):
         """Максимальный радиус точки габарита от центра шара, мм.  [выведено]"""
-        r_out = self.r2 if self.kind == "annulus" else None
+        if self.kind == "band":
+            # любая точка наружной поверхности лежит на сфере радиуса r2
+            return self.r2
         if self.kind == "annulus":
             # точка (r = r2, осевая координата = край)
             return math.hypot(self.r2, max(abs(self.lo), abs(self.hi)))
@@ -95,6 +107,10 @@ class Prism:
 
 def inflate(p, d):
     """Тот же габарит, раздутый на `d` мм в каждую сторону (проверка зазора)."""
+    if p.kind == "band":
+        # сфера растёт наружу, отверстие внутрь не сужается: пояс не «залезает»
+        # в груз из-за раздутия, а только приближается к стенке
+        return replace(p, r2=p.r2 + d, lo=p.lo - d, hi=p.hi + d)
     if p.kind == "annulus":
         return replace(p, r1=max(0.0, p.r1 - d), r2=p.r2 + d,
                        lo=p.lo - d, hi=p.hi + d)
@@ -269,7 +285,8 @@ def check_layout(shapes, r_in_mm, mates=(), mass_slack=1.15, clearance=0.0,
         if s.m_g <= 0.0 or s.rho <= 0.0:
             continue
         cap = s.mass_capacity_g()
-        if s.m_g > cap * mass_slack:
+        lim = cap * (s.slack or mass_slack)
+        if s.m_g > lim:
             thin.append((s.name, s.m_g, cap))
     return LayoutReport(tuple(cross), tuple(inside), tuple(outside), tuple(thin))
 
