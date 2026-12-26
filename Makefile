@@ -3,7 +3,7 @@
 #   make            отчёт + тесты + чертёж + PDF
 #   make test       проверки инженерной модели
 #   make report     все расчёты таблицами в консоль и build/report.txt
-#   make fig        чертёж fig/apool-layout.svg из src/apool/draw.py
+#   make fig        чертёж fig/apool-layout.svg и графики fig/apool-charts.svg
 #   make pdf        PDF чертежа (A4, вектор) из SVG
 #   make verify     пересобрать с нуля и проверить, что артефакты не разъехались
 #   make clean      убрать сборку и venv
@@ -22,6 +22,8 @@ export PYTHONPATH := $(SRC)
 
 FIG_SVG := fig/apool-layout.svg
 FIG_PDF := fig/apool-layout.pdf
+CHR_SVG := fig/apool-charts.svg
+CHR_PDF := fig/apool-charts.pdf
 REPORT  := build/report.txt
 
 MODULES := $(wildcard $(SRC)/apool/*.py)
@@ -47,16 +49,23 @@ $(REPORT): $(MODULES) | $(VENV)/bin/python
 	$(PY) -m apool.cli report | tee $@
 
 # --- чертёж и PDF --------------------------------------------------------------
-fig: $(FIG_SVG)
+fig: $(FIG_SVG) $(CHR_SVG)
 
 $(FIG_SVG): $(MODULES) | $(VENV)/bin/python
 	@mkdir -p fig
 	$(PY) -m apool.cli figure $@
 
-pdf: $(FIG_PDF)
+$(CHR_SVG): $(MODULES) | $(VENV)/bin/python
+	@mkdir -p fig
+	$(PY) -m apool.cli charts $@
+
+pdf: $(FIG_PDF) $(CHR_PDF)
 
 $(FIG_PDF): $(FIG_SVG) | $(VENV)/bin/python
 	$(PY) -m apool.cli pdf $(FIG_SVG) $@
+
+$(CHR_PDF): $(CHR_SVG) | $(VENV)/bin/python
+	$(PY) -m apool.cli pdf $(CHR_SVG) $@
 
 # --- тесты ---------------------------------------------------------------------
 test: | $(VENV)/bin/python
@@ -66,7 +75,7 @@ test: | $(VENV)/bin/python
 # Пересобираем всё принудительно и смотрим, изменились ли закоммиченные артефакты.
 verify:
 	$(MAKE) --no-print-directory -B fig pdf
-	@if git diff --quiet -- $(FIG_SVG) $(FIG_PDF); then \
+	@if git diff --quiet -- $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF); then \
 		echo "verify: артефакты совпадают с исходниками"; \
 	else \
 		echo "verify: артефакты разъехались с исходниками (см. git diff)"; exit 1; \
@@ -88,7 +97,7 @@ clean:
 	find $(SRC) tests -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 
 distclean: clean
-	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF)
+	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF)
 
 help:
 	@grep -E '^#   make' -A0 Makefile | sed 's/^#   //'

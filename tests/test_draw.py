@@ -42,5 +42,35 @@ class SheetTest(unittest.TestCase):
         self.assertEqual(draw.sheet(), draw.sheet())
 
 
+class ChartsTest(unittest.TestCase):
+    """Лист характеристик: кривые вместо таблиц с пропорциональными строками."""
+
+    def setUp(self):
+        from apool import sheet2
+        self.svg = sheet2.sheet()
+
+    def test_a4_landscape(self):
+        self.assertIn('width="297.0mm"', self.svg)
+        self.assertIn('viewBox="0 0 297.0 210.0"', self.svg)
+
+    def test_four_plots(self):
+        for n in ("1. ПОПРАВКА КУРСА", "2. ЧЕМ БЫСТРЕЕ", "3. РУЛЬ", "4. ШАР ДОЕХАЛ"):
+            self.assertIn(n, self.svg)
+
+    def test_curves_are_dense(self):
+        # каждая кривая — десятки точек, а не три строки таблицы
+        import re
+        for d in re.findall(r'<path d="(M [^"]+)"', self.svg):
+            self.assertGreater(d.count("L"), 50)
+
+    def test_table_charts_removed_from_layout(self):
+        # на компоновочном листе не осталось таблиц, где строки тянутся пропорционально
+        self.assertNotIn("БОКОВАЯ ПОПРАВКА", draw.sheet())
+        self.assertNotIn("КОНТАКТ НА УДАРЕ", draw.sheet())
+
+    def test_no_css_variables(self):
+        self.assertNotIn("var(--", self.svg)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

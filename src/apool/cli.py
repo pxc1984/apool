@@ -1,7 +1,8 @@
 """Консольные команды проекта.
 
     python -m apool report          — все расчёты таблицами
-    python -m apool figure <path>   — чертёжный лист в SVG
+    python -m apool figure <path>   — чертёжный лист в SVG (компоновка)
+    python -m apool charts <path>   — лист характеристик в SVG (графики)
     python -m apool pdf <svg> <pdf> — SVG в PDF (нужен cairosvg)
 
 Ничего не считает само: только собирает модули в отчёт, чтобы цифры в
@@ -122,6 +123,12 @@ def main(argv):
         from . import draw
         path = rest[0] if rest else "fig/apool-layout.svg"
         draw.write(path)
+        print(f"SVG: {path}")
+        return 0
+    if cmd == "charts":
+        from . import sheet2
+        path = rest[0] if rest else "fig/apool-charts.svg"
+        sheet2.write(path)
         print(f"SVG: {path}")
         return 0
     if cmd == "pdf":

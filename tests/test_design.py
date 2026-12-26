@@ -162,5 +162,39 @@ class VisionTest(unittest.TestCase):
         self.assertLess(vision.travel_during_latency(1.0), 0.15)
 
 
+class RoverTest(unittest.TestCase):
+    """Версия 0: шар, который ездит по клавишам и бьёт другие шары."""
+
+    def test_authority_falls_with_speed(self):
+        # выше 1 м/с допустимый импульс падает как 1/v: шар перестаёт слушаться
+        prev = 1e9
+        for v in (0.2, 0.5, 1.0, 1.5, 2.0):
+            cur = control.dv_friction_limited(v)
+            self.assertLessEqual(cur, prev + 1e-12)
+            prev = cur
+        self.assertAlmostEqual(control.dv_friction_limited(0.5), control.max_delta_v(), delta=1e-6)
+
+    def test_turn_radius_grows(self):
+        # R = v^2 * cycle / dv; на малой скорости цикл ~ 1/v, поэтому R ~ v,
+        # а не v^2: удвоение скорости даёт чуть больше двух раз, не четыре
+        self.assertLess(control.turn_radius(0.2), control.turn_radius(0.4))
+        ratio = control.turn_radius(0.4, 2) / control.turn_radius(0.2, 2)
+        self.assertGreater(ratio, 1.8)
+        self.assertLess(ratio, 2.6)
+
+    def test_two_axes_turn_tighter(self):
+        for v in (0.2, 0.3, 0.5):
+            self.assertLess(control.turn_radius(v, 2), control.turn_radius(v, 1))
+
+    def test_struck_ball_moves(self):
+        # прямой ответ на "шар не может толкнуть другой шар": может
+        self.assertGreater(control.struck_travel(0.3), 0.2)
+        self.assertGreater(control.struck_travel(0.5), control.struck_travel(0.3) * 2.0)
+        self.assertAlmostEqual(control.struck_speed(1.0), 0.975, delta=0.01)
+
+    def test_struck_ball_outruns_table_at_high_speed(self):
+        self.assertGreater(control.struck_travel(1.0), 2.54)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -208,25 +208,30 @@ def spec_table():
                   title="СПЕЦИФИКАЦИЯ")
 
 
-def drive_table():
-    cols = [("поправка", 0.16, "start"), ("Δv⊥, м/с", 0.2, "end"), ("маховик", 0.26, "end"),
-            ("импульс", 0.18, "end"), ("ΔL, кг·м²/с", 0.2, "end")]
-    rows = []
-    for cm, dv, l, rpm, tms in control.lateral_table():
-        rows.append((f"{cm:.0f} см", f"{dv:.3f}", f"{rpm:.0f} об/мин", f"{tms:.1f} мс", f"{l:.2e}"))
-    return _table(6.0, 157.0, 184.0, cols, rows, row_h=4.0, head_h=4.4, size=1.95,
-                  title="БОКОВАЯ ПОПРАВКА: остаток пути %.1f м, кат %.1f м/с, предел чисто %.0f см"
-                        % (P.TARGET_SPAN_M, P.NOMINAL_ROLL, control.lateral_capacity() * 100))
+def facts():
+    """Опорные точки: независимые величины, а не строки одной пропорции.
+
+    Всё, что зависит от одной переменной, живёт на втором листе кривыми —
+    таблица из трёх строк, где числа тянутся пропорционально, не сообщает
+    ничего, кроме коэффициента.
+    """
+    v, f, a, p0, gg, fr = impact.table()[0]
+    rows = [
+        ("удар %.0f м/с: сила / перегрузка" % v, f"{f/1000:.1f} кН / {gg:.0f} g"),
+        ("пятно контакта на разбое", f"&#216;{2*a:.1f} мм, {p0:.0f} МПа"),
+        ("на подшипник ротора (19 г)", f"{fr:.0f} Н"),
+        ("маховик: чистый / грязный режим", f"{P.OMEGA_CLEAN_RPM} / {P.OMEGA_BURST_RPM} об/мин"),
+        ("предел Δv за импульс", f"{control.max_delta_v():.2f} / {control.max_delta_v(control.omega_burst()):.2f} м/с"),
+        ("само-гашение (полный стоп)", f"до {control.stop_speed():.2f} м/с"),
+    ]
+    return _table(6.0, 160.0, 184.0, [("опорная величина", 0.62, "start"), ("значение", 0.38, "end")],
+                  rows, row_h=4.1, head_h=4.4, size=1.95,
+                  title="ГРАНИЦЫ И ОПОРНЫЕ ТОЧКИ")
 
 
-def impact_table():
-    cols = [("удар", 0.12, "start"), ("F, Н", 0.16, "end"), ("пятно", 0.2, "end"),
-            ("p0, МПа", 0.2, "end"), ("перегрузка", 0.16, "end"), ("на ротор", 0.16, "end")]
-    rows = []
-    for v, f, a, p0, gg, fr in impact.table():
-        rows.append((f"{v:.0f} м/с", f"{f:.0f}", f"{a:.1f} мм", f"{p0:.0f}", f"{gg:.0f} g", f"{fr:.0f} Н"))
-    return _table(6.0, 182.0, 184.0, cols, rows, row_h=4.0, head_h=4.4, size=1.95,
-                  title="КОНТАКТ НА УДАРЕ (стенка %.1f мм)" % P.WALL)
+def pointer():
+    return _t(6.0, 194.0, "Зависимости (поправка от скорости, руль, удар по другому шару) — "
+                          "лист 2/2, кривые по 100+ точкам.", 1.85, "start", "dim", FONT)
 
 
 def notes():
@@ -289,7 +294,7 @@ def title_block():
         ("РЕВИЗИЯ", f"{P.REV}  /  {P.DATE}"),
         ("МАТЕРИАЛ", "литой компаунд &#961;&#8776;1.74, Ti, сталь"),
         ("АВТОР", "Игорь Мамаев &lt;igor.mamaev1@gmail.com&gt;"),
-        ("ЛИСТ", "1 / 1"),
+        ("ЛИСТ", "1 / 2"),
     ]
     yy = y + 2.6
     for k, v in rows:
@@ -317,8 +322,8 @@ def sheet():
 '''
     body = (f'<rect x="4" y="4" width="{MM_W-8}" height="{MM_H-8}" fill="none" stroke="#111" stroke-width="0.5"/>'
             f'<rect x="6" y="6" width="{MM_W-12}" height="{MM_H-12}" fill="none" stroke="#666" stroke-width="0.2"/>')
-    for fn in (section, top_view, notes, spec_table, summary_table, risks,
-               drive_table, impact_table, title_block):
+    for fn in (section, top_view, notes, facts, pointer, spec_table, summary_table,
+               risks, title_block):
         res = fn()
         body += res[0] if isinstance(res, tuple) else res
     svg = head + body + "</g></svg>"
