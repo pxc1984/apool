@@ -33,7 +33,7 @@ REPORT  := build/report.txt
 MODULES := $(wildcard $(SRC)/apool/*.py)
 TESTS   := $(wildcard tests/*.py)
 
-.PHONY: all venv report fig pdf test verify clean distclean help doc
+.PHONY: all venv report fig pdf test verify clean distclean help doc lean
 
 all: report test fig pdf
 
@@ -96,6 +96,13 @@ doc:
 	  -V geometry=a4 -V fontsize=10pt -V mainfont="DejaVu Serif" || \
 	  { echo "pandoc не смог собрать PDF (нет xelatex?)"; exit 0; }
 	@echo "PDF: docs/apool-design.pdf"
+
+# --- формальная модель (Lean 4) ------------------------------------------------
+# lake ставится через elan (https://github.com/leanprover/elan): ~/.elan/bin/lake.
+LAKE ?= $(shell command -v lake 2>/dev/null || echo $(HOME)/.elan/bin/lake)
+
+lean:
+	cd lean && $(LAKE) build
 
 # --- уборка --------------------------------------------------------------------
 clean:
