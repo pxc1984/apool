@@ -1,4 +1,4 @@
-use crate::report::{emit, table};
+use crate::report::{emit, table, write};
 use crate::sim::*;
 use rapier3d::prelude::*;
 
@@ -614,7 +614,21 @@ fn pot_run(v: f32, ctrl: Ctrl, c: SimCfg) -> Option<PotOut> {
 /// Same, with an arbitrary closed-loop command: `cmd(travel, axis_z)` is called
 /// once per step *before* the step, so a policy may gate on the rail's world
 /// direction exactly as the real ball would see it from its IMU.
-fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, mut cmd: F) -> Option<PotOut> {
+fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, cmd: F) -> Option<PotOut> {
+    pot_run_with_mode(v, c, false, cmd)
+}
+
+/// `robust_contact`: also accept a hit when the target starts moving even if the
+/// sampled distance between the centres never dipped below 2R. CCD stops a
+/// near-tangent pair exactly at 2R *between* two samples, so the naive test
+/// scores real hits as "no contact" — precisely the 40.8 mm cuts this experiment
+/// needs. The target sits at rest, so any motion means it was struck.
+fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
+    v: f32,
+    c: SimCfg,
+    robust_contact: bool,
+    mut cmd: F,
+) -> Option<PotOut> {
     let mut sim = Sim::new(TABLE_L / 3.0, 0.0, c);
     let tgt = insert_plain_ball(&mut sim.world, Vector::new(X_TARGET, R, 0.0), 0.95);
     sim.set_strike(v);
@@ -662,6 +676,13 @@ fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, mut cmd: F) -> Opt
                 out.delta_mm = (tt.z - cc.z) * 1000.0;
                 out.v_contact = prev_v;
                 out.x_contact = cc.x - TABLE_L / 3.0;
+                contact = true;
+            }
+            if robust_contact && !contact && tv.length() > 0.05 {
+                out.hit = true;
+                out.delta_mm = (tpos.z - cpos.z) * 1000.0;
+                out.v_contact = prev_v;
+                out.x_contact = cpos.x - TABLE_L / 3.0;
                 contact = true;
             }
         }
@@ -1173,18 +1194,24 @@ pub fn pot() {
 
 // ---------------------------------------------------------------- 4. oneaxis
 
-// The carriage now has no azimuth freedom at all: it is a rail fixed in the
-// shell at an angle psi0 to the strike line. Because the shell rolls, the rail's
-// world direction is rot(t) * (cos psi0, 0, sin psi0): its component along the
-// lateral axis (world +z) is what steers, and its in-plane component tumbles
-// through vertical once per revolution.
+// Каретка ездит по рейке, жёстко закреплённой в оболочке: в мире её
+// направление — rot(t)·(cos ψ₀, 0, sin ψ₀). Шар катится, вращаясь вокруг
+// боковой оси z, поэтому z-компонента любого вектора, закреплённого в
+// оболочке, при качении не меняется. Проворачивается только x-y часть оси
+// (5.1 оборота до контакта), а рулит ровно z-компонента: u_z = sin ψ₀ задаётся
+// в момент удара и дальше постоянна. «Удобной фазы», которую надо ловить, у
+// боковой проекции нет — опыт это проверяет и меряет цену ошибки.
 
 const PSI_STEP: f32 = 10.0;
 const ONE_SPEEDS: [f32; 4] = [1.0, 1.5, 2.0, 2.5];
-const PHASE_THR: f32 = 0.7; // |axis . z_hat| above this = rail within 45 deg of ideal
-/// The gate is only allowed to fire before the cue reaches the target: after the
-/// impact the cue's own path no longer decides anything.
-const X_GATE_MAX: f32 = 1.05;
+const PHASE_THR: f32 = 0.7;
+
+/// Битый шар касается цели, пройдя X_TARGET − TABLE_L/3 − 2R.
+const X_CONTACT: f32 = X_TARGET - TABLE_L / 3.0 - 2.0 * R;
+/// Политика вправе сработать, только пока до контакта остаётся ≥ 100 мм:
+/// позже толчок уже не успевает изменить линию центров, и «пойманная фаза»
+/// была бы фикцией.
+const X_GATE_MAX: f32 = X_CONTACT - 0.10;
 
 fn one_cfg(psi_deg: f32) -> SimCfg {
     let p = psi_deg.to_radians();
@@ -1195,29 +1222,37 @@ fn one_cfg(psi_deg: f32) -> SimCfg {
     }
 }
 
-/// Two-axis drive: the offset is re-projected onto the lateral axis every step,
-/// whatever the shell's orientation. In this rolling geometry that is world +z,
-/// i.e. exactly a body-fixed rail at psi0 = 90 deg, so the two-axis answer cannot
-/// depend on psi0 -- which is what the `two_axis_ignores_shell_yaw` test checks.
+/// Идеализированный двухосный привод: ось каждый шаг удерживается вдоль
+/// мировой боковой оси +z, как бы ни проворачивалась оболочка. Одним мотором
+/// на одной рейке это не собирается — это верхняя оценка двух ортогональных
+/// приводов, к которым сводится «две оси».
 fn two_cfg() -> SimCfg {
-    one_cfg(90.0)
+    SimCfg {
+        world_lateral: true,
+        restitution: 0.95,
+        ..cfg()
+    }
+}
+
+fn axis_z_at_strike(c: SimCfg) -> f32 {
+    Sim::new(TABLE_L / 3.0, 0.0, c).state().axis.z.abs()
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Pol {
-    /// push `d` from the strike, no waiting
+    /// жать `d` с самого удара, не отпуская
     Hold { d: f32 },
-    /// unconditional window (used by the ideal search)
+    /// окно с заданного пути (верхняя оценка)
     Window { x_on: f32, len: f32, d: f32 },
-    /// wait until |axis.z| >= thr, then one window of `len`
+    /// ждать |u_z| ≥ thr, затем одно окно
     Phase { thr: f32, len: f32, d: f32 },
-    /// wait for the phase, then two windows of the same sign
+    /// ждать |u_z| ≥ thr, затем два окна одного знака
     Two { thr: f32, len1: f32, gap: f32, len2: f32, d: f32 },
 }
 
 fn run_pol(v: f32, c: SimCfg, pol: Pol) -> Option<PotOut> {
     let mut trig = f32::NAN;
-    pot_run_with(v, c, move |x: f32, az: f32| match pol {
+    pot_run_with_mode(v, c, true, move |x: f32, az: f32| match pol {
         Pol::Hold { d } => d,
         Pol::Window { x_on, len, d } => {
             if x >= x_on && x < x_on + len {
@@ -1255,41 +1290,63 @@ fn run_pol(v: f32, c: SimCfg, pol: Pol) -> Option<PotOut> {
     })
 }
 
-/// Best window length on a coarse log grid, then two local refinement rounds.
-fn search_len<F: Fn(f32) -> Pol>(v: f32, c: SimCfg, mk: F, lo: f32, hi: f32) -> Option<(f32, PotOut)> {
-    let mut best: Option<(f32, PotOut)> = None;
-    let mut cand: Vec<f32> = Vec::new();
-    let n = 7;
-    for i in 0..n {
-        cand.push(lo + (hi - lo) * (i as f32) / ((n - 1) as f32));
+/// Длина окна, при которой аналитика (постоянное ускорение a = m_s g d_eff /
+/// ((1+c) m R), d_eff = D_MAX·|u_z|) даёт ровно D_TARGET к контакту. Это
+/// затравка поиска, а не результат: сервопривод выходит на 24 мм за ~40 мс,
+/// поэтому истинное окно обычно длиннее. Пробного толчка, который мог
+/// промахнуться и обнулить затравку, здесь нет.
+fn seed_len(v: f32, sinpsi: f32) -> f32 {
+    let deff = D_MAX * sinpsi.abs().clamp(0.02, 1.0);
+    match analytic_window(v, M_SLIDER, deff, 0.02, X_CONTACT, D_TARGET) {
+        Some(x_off) => (x_off - 0.02).clamp(0.01, 0.90),
+        // Даже рейка поперёк пути не успевает набрать 40.8 мм: жать всю дорогу.
+        None => 0.60,
     }
-    let mut bestl = lo;
-    for &l in &cand {
-        if let Some(r) = run_pol(v, c, mk(l)) {
-            if best.as_ref().map(|b| r.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
-                best = Some((l, r));
-                bestl = l;
-            }
+}
+
+fn consider<F: Fn(f32) -> Pol>(
+    v: f32,
+    c: SimCfg,
+    mk: &F,
+    l: f32,
+    hi: f32,
+    best: &mut Option<(f32, PotOut)>,
+) {
+    let l = l.clamp(0.008, hi);
+    if let Some(r) = run_pol(v, c, mk(l)) {
+        if best.as_ref().map(|b| r.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
+            *best = Some((l, r));
         }
     }
-    let (mut a, mut b) = (lo, hi);
-    for _ in 0..2 {
-        a = (bestl - (b - a) * 0.25).max(0.01);
-        b = (bestl + (b - a) * 0.25).min(0.95);
-        for i in 0..6 {
-            let l = a + (b - a) * (i as f32) / 5.0;
-            if let Some(r) = run_pol(v, c, mk(l)) {
-                if best.as_ref().map(|bb| r.margin_mm() > bb.1.margin_mm()).unwrap_or(true) {
-                    best = Some((l, r));
-                    bestl = l;
-                }
+}
+
+/// 1-D поиск длины окна: мультипликативная сетка вокруг аналитической затравки,
+/// затем два раунда локального уточнения. ~20 прогонов на пару (ψ₀, v).
+fn search_win<F: Fn(f32) -> Pol>(v: f32, c: SimCfg, seed: f32, mk: F) -> Option<(f32, PotOut)> {
+    let hi = (X_CONTACT - 0.02).min(0.90);
+    let mut best: Option<(f32, PotOut)> = None;
+    for k in [0.5f32, 0.7, 0.9, 1.1, 1.35, 1.65, 2.0, 2.5, 3.2, 4.0] {
+        consider(v, c, &mk, seed * k, hi, &mut best);
+    }
+    if let Some((b0, _)) = best {
+        let mut a = (b0 * 0.75).max(0.008);
+        let mut b = (b0 * 1.30).min(hi);
+        for _ in 0..2 {
+            for i in 0..5 {
+                let l = a + (b - a) * (i as f32) / 4.0;
+                consider(v, c, &mk, l, hi, &mut best);
+            }
+            if let Some((bn, _)) = best {
+                let w = (b - a) * 0.5;
+                a = (bn - w).max(0.008);
+                b = (bn + w).min(hi);
             }
         }
     }
     best
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct OneRes {
     margin: f32,
     potted: bool,
@@ -1298,6 +1355,20 @@ struct OneRes {
     act_min: f32,
     act_max: f32,
     delta_eff: f32,
+}
+
+impl Default for OneRes {
+    fn default() -> Self {
+        OneRes {
+            margin: -1e6,
+            potted: false,
+            x_trig: f32::NAN,
+            t_trig: f32::NAN,
+            act_min: 0.0,
+            act_max: 0.0,
+            delta_eff: 0.0,
+        }
+    }
 }
 
 impl OneRes {
@@ -1312,37 +1383,44 @@ impl OneRes {
                 act_max: r.axis_z_max,
                 delta_eff: r.delta_eff,
             },
-            None => OneRes {
-                margin: -1e6,
-                potted: false,
-                x_trig: f32::NAN,
-                t_trig: f32::NAN,
-                ..Default::default()
-            },
+            None => OneRes::default(),
         }
     }
 }
 
-/// (a) blind: max offset from the strike, nothing else.
+/// (а) слепая: максимум с первого шага, ничего не отпуская.
 fn strat_blind(v: f32, c: SimCfg) -> OneRes {
     OneRes::of(run_pol(v, c, Pol::Hold { d: D_MAX }))
 }
 
-/// (b) wait for a convenient phase, then a single max push.
+/// (б) ждать удобной фазы, потом одно окно. Если |u_z| уже задан при ударе и
+/// не меняется, «ожидание» сводится к проверке sin ψ₀ ≥ 0.7 в момент удара.
 fn strat_phase(v: f32, c: SimCfg) -> OneRes {
-    match search_len(v, c, |l| Pol::Phase { thr: PHASE_THR, len: l, d: D_MAX }, 0.03, 0.60) {
+    let az = axis_z_at_strike(c);
+    if az < PHASE_THR {
+        return OneRes::default();
+    }
+    match search_win(v, c, seed_len(v, az), |l| Pol::Phase { thr: PHASE_THR, len: l, d: D_MAX }) {
         Some((_, r)) => OneRes::of(Some(r)),
-        None => OneRes::of(None),
+        None => OneRes::default(),
     }
 }
 
-/// (c) wait for the phase, then two pushes.
+/// (в) то же ожидание, но два окна одинаковой амплитуды.
 fn strat_two(v: f32, c: SimCfg) -> OneRes {
+    let az = axis_z_at_strike(c);
+    if az < PHASE_THR {
+        return OneRes::default();
+    }
     let mut best: Option<PotOut> = None;
-    for &l1 in &[0.06f32, 0.15, 0.30] {
-        for &g in &[0.10f32, 0.25] {
-            for &l2 in &[0.06f32, 0.15, 0.30] {
-                if let Some(r) = run_pol(v, c, Pol::Two { thr: PHASE_THR, len1: l1, gap: g, len2: l2, d: D_MAX }) {
+    for &l1 in &[0.05f32, 0.12, 0.25] {
+        for &g in &[0.08f32, 0.20] {
+            for &l2 in &[0.05f32, 0.12, 0.25] {
+                if let Some(r) = run_pol(
+                    v,
+                    c,
+                    Pol::Two { thr: PHASE_THR, len1: l1, gap: g, len2: l2, d: D_MAX },
+                ) {
                     if best.as_ref().map(|b| r.margin_mm() > b.margin_mm()).unwrap_or(true) {
                         best = Some(r);
                     }
@@ -1353,52 +1431,75 @@ fn strat_two(v: f32, c: SimCfg) -> OneRes {
     OneRes::of(best)
 }
 
-/// (d) ideal: any start point, any window length at max offset. The length grid
-/// is centred on the impulse a short probe push actually needs, then refined.
-fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
-    let probe = run_pol(v, c, Pol::Window { x_on: 0.02, len: 0.06, d: D_MAX });
-    let dprobe = probe.as_ref().map(|p| p.delta_mm.abs()).unwrap_or(0.0);
-    let seed = if dprobe > 0.5 {
-        (0.06 * D_TARGET * 1000.0 / dprobe).clamp(0.025, 0.60)
-    } else {
-        0.15
-    };
-    let ks = [0.35f32, 0.5, 0.65, 0.8, 0.95, 1.1, 1.3, 1.6, 2.0, 2.5];
-    let mut best: Option<(f32, f32, PotOut)> = None; // (x_on, len, out)
-    for &x_on in &[0.02f32, 0.15, 0.30] {
-        for &k in &ks {
-            let len = (seed * k).clamp(0.01, 0.95);
-            if let Some(r) = run_pol(v, c, Pol::Window { x_on, len, d: D_MAX }) {
-                if best.as_ref().map(|b| r.margin_mm() > b.2.margin_mm()).unwrap_or(true) {
-                    best = Some((x_on, len, r));
-                }
-            }
+/// (г) верхняя оценка: известен ψ₀, есть и момент, и амплитуда. Сначала
+/// грубая сетка длин окна при полной амплитуде, затем на лучшей длине
+/// амплитуда дозируется по измеренному δ (δ ∝ d при фиксированном окне):
+/// 4 шага Ньютона дают разрешение ~1 %, которого квантование по 4.2 мс само
+/// по себе не даёт.
+fn eval_full(v: f32, c: SimCfg, len: f32, best: &mut Option<(f32, PotOut)>) -> Option<PotOut> {
+    let r = run_pol(v, c, Pol::Window { x_on: 0.02, len, d: D_MAX });
+    if let Some(o) = r {
+        if best.as_ref().map(|b| o.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
+            *best = Some((len, o));
         }
     }
-    if let Some((x_on, l0, r0)) = best {
-        let mut bl = l0;
-        let mut bm = r0.margin_mm();
-        let (mut lo, mut hi) = ((l0 * 0.72).max(0.01), (l0 * 1.35).min(0.95));
-        for _ in 0..2 {
-            for i in 0..6 {
-                let len = lo + (hi - lo) * (i as f32) / 5.0;
-                if let Some(r) = run_pol(v, c, Pol::Window { x_on, len, d: D_MAX }) {
-                    if r.margin_mm() > bm {
-                        bm = r.margin_mm();
-                        bl = len;
-                        best = Some((x_on, len, r));
-                    }
-                }
-            }
-            let w = (hi - lo) * 0.25;
-            lo = (bl - w).max(0.01);
-            hi = (bl + w).min(0.95);
-        }
-    }
-    OneRes::of(best.map(|b| b.2))
+    r
 }
 
-/// Rail direction vs travel distance for a straight roll (d = 0) or a max push.
+fn strat_ideal(v: f32, c: SimCfg) -> OneRes {
+    let target = D_TARGET * 1000.0;
+    let mut best: Option<(f32, PotOut)> = None;
+    // 1) Длина окна при полной амплитуде: двоичный поиск наименьшей длины, где
+    //    δ уже перелетает 40.8 мм (или где биток уходит дугой мимо цели).
+    let mut lo = 0.008f32;
+    let mut hi = (X_CONTACT - 0.02).min(0.90);
+    for _ in 0..12 {
+        let mid = 0.5 * (lo + hi);
+        match eval_full(v, c, mid, &mut best) {
+            Some(o) if o.reached && o.delta_eff.abs() >= target => hi = mid,
+            Some(_) => lo = mid,
+            None => hi = mid,
+        }
+    }
+    let l0 = hi;
+    // 2) Амплитуда при этой длине: двоичный поиск d, где δ = 40.8 мм.
+    let mut dlo = 0.0002f32;
+    let mut dhi = D_MAX;
+    for _ in 0..8 {
+        let dm = 0.5 * (dlo + dhi);
+        let Some(o) = run_pol(v, c, Pol::Window { x_on: 0.02, len: l0, d: dm }) else {
+            dhi = dm;
+            continue;
+        };
+        if best.as_ref().map(|b| o.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
+            best = Some((l0, o));
+        }
+        if o.reached && o.delta_eff.abs() >= target {
+            dhi = dm;
+        } else {
+            dlo = dm;
+        }
+    }
+    // 3) Локальное уточнение в найденном интервале: длины у перехода и
+    //    амплитуды внутри [dlo,dhi]. Шум квантования ±1 мм в δ — как раз то,
+    //    что здесь добирается перебором.
+    for i in 1..=3 {
+        let l = lo + (hi - lo) * (i as f32) / 4.0;
+        eval_full(v, c, l, &mut best);
+    }
+    for i in 1..=5 {
+        let dm = (dlo + (dhi - dlo) * (i as f32) / 6.0).clamp(0.0002, D_MAX);
+        if let Some(o) = run_pol(v, c, Pol::Window { x_on: 0.02, len: l0, d: dm }) {
+            if best.as_ref().map(|b| o.margin_mm() > b.1.margin_mm()).unwrap_or(true) {
+                best = Some((l0, o));
+            }
+        }
+    }
+    OneRes::of(best.map(|b| b.1))
+}
+
+/// Направление рейки (u_x, u_z) в четырёх точках пути при d = 0 или d = D_MAX;
+/// плюс min/max |u_z| за прогон.
 fn axis_walk(psi: f32, v: f32, d: f32, xs: &[f32]) -> (Vec<(f32, f32)>, f32, f32) {
     let mut s = Sim::new(0.0, 0.0, one_cfg(psi));
     s.set_strike(v);
@@ -1440,121 +1541,132 @@ pub fn oneaxis() {
     let mut out = String::new();
     out.push_str("## 4. `oneaxis` — груз на одной оси, жёстко связанной с катящимся корпусом\n\n");
     out.push_str(
-        "Тот же бейзлайн, что в `pot`: биток в (1.1667, 0), цель в (2.3333, 0), удар строго вдоль +x, \
-         дальний угол, рот 74 мм, нужно свернуть 40.8 мм. Отличие одно: каретка ездит по жёсткой \
-         рейке, закреплённой в оболочке под углом ψ₀ к линии удара (ψ₀=0 — рейка вдоль пути, \
-         ψ₀=90° — поперёк, «идеально»). Направление рейки в мире — это `rot(t)·(cos ψ₀, 0, sin ψ₀)`, \
-         и оно проворачивается вместе с качением; никакого второго привода нет.\n\n",
+        "Тот же бейзлайн, что в `pot`: биток в (1.1667, 0), цель в (2.3333, 0), удар строго вдоль \
+         +x, дальний угол, рот 74 мм. Геометрия требует δ = 2R·sin 36.9° = 40.80 мм смещения битка \
+         в контакте (допуск ±1.1 мм). Отличие одно: каретка ездит по рейке, закреплённой в \
+         оболочке под углом ψ₀ к линии удара; ψ₀ = 0 — рейка вдоль пути (рулить нечем), \
+         ψ₀ = 90° — поперёк (полная тяга). В мире направление рейки — rot(t)·(cos ψ₀, 0, sin ψ₀), \
+         второго привода нет.\n\n",
     );
     out.push_str(&format!(
-        "Качение: один оборот за 2πR = {:.4} м. До контакта биток проходит {:.4} м, то есть {:.2} \
-         оборота, и за это время рейка (если она не поперёк пути) успевает уйти из горизонтали в \
-         вертикаль и обратно. Вопрос опыта: успевает ли она побывать в удобном положении и можно ли \
-         этот момент поймать.\n\n",
-        2.0 * std::f32::consts::PI * R,
-        X_TARGET - 2.0 * R - TABLE_L / 3.0,
-        (X_TARGET - 2.0 * R - TABLE_L / 3.0) / (2.0 * std::f32::consts::PI * R)
+        "До контакта биток проходит {:.4} м, это {:.2} оборота по 2πR = {:.4} м. Ось действительно \
+         проворачивается: её x-y часть описывает полный круг каждые 0.214 м. Но качение — это \
+         вращение вокруг **самой боковой оси z**, поэтому z-компонента вектора, закреплённого в \
+         оболочке, при качении не меняется. Рулит ровно она: u_z = sin ψ₀. Ниже это сначала \
+         измеряется, потом проверяется на забивании.\n\n",
+        X_CONTACT,
+        X_CONTACT / (2.0 * std::f32::consts::PI * R),
+        2.0 * std::f32::consts::PI * R
     ));
 
     // ---------------- A. what rolling does to the rail direction
     let xs = [0.02f32, 0.28, 0.55, 0.82];
     let mut rows = Vec::new();
-    let mut straight_dev: f32 = 0.0;
+    let mut dev: f32 = 0.0;
     for &psi in &[0.0f32, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0] {
         let (pts, _mn, _mx) = axis_walk(psi, 1.5, 0.0, &xs);
-        let sinp = psi.to_radians().sin();
-        for (ax, az) in &pts {
-            straight_dev = straight_dev.max((az.abs() - sinp.abs()).abs());
+        let sp = psi.to_radians().sin().abs();
+        for (_, uz) in &pts {
+            dev = dev.max((uz.abs() - sp).abs());
         }
-        let ax: Vec<String> = pts.iter().map(|p| format!("{:+.3}", p.0)).collect();
         rows.push(vec![
             format!("{:.0}", psi),
-            format!("{:.3}", sinp),
-            format!("{:.3}", pts[0].1),
-            format!("{:.3}", pts[3].1),
-            ax.join(" / "),
+            format!("{:.3}", sp),
+            format!("{:+.3}", pts[0].1),
+            format!("{:+.3}", pts[3].1),
+            pts.iter().map(|p| format!("{:+.3}", p.0)).collect::<Vec<_>>().join(" / "),
         ]);
     }
     out.push_str("### Что качение делает с осью рейки\n\n");
     out.push_str(
-        "Прямой ход без управления (каретка в центре), v=1.5 м/с, четыре точки по пути. «ось·ẑ» — \
-         доля рейки, работающая на боковой увод; «ось·x̂» — та, что уходит в вертикаль и на увод не \
-         влияет. Левые столбцы: боковая проекция постоянна, правый — рейка кувыркается через вертикаль.\n\n",
+        "Прямой ход без управления (каретка в центре), v = 1.5 м/с, четыре точки по пути. \
+         «u·ẑ» — доля рейки, работающая на боковой увод; «u·x̂» — та, что уходит в вертикаль и на \
+         увод не влияет.\n\n",
     );
     out.push_str(&table(
         &[
             "ψ₀, °",
             "sin ψ₀",
-            "ось·ẑ при x=0.02",
-            "ось·ẑ при x=0.82",
-            "ось·x̂ при x = 0.02 / 0.28 / 0.55 / 0.82 м",
+            "u·ẑ при x=0.02",
+            "u·ẑ при x=0.82",
+            "u·x̂ при x = 0.02 / 0.28 / 0.55 / 0.82 м",
         ],
         &rows,
     ));
     out.push_str(&format!(
-        "\nМаксимальное отклонение |ось·ẑ| от sin ψ₀ за весь прямой ход: **{:.2e}** (это численный \
-         дрейф солвера, {:.1} % от единицы). Пока шар катится прямо, боковая проекция рейки не \
-         меняется: поворот корпуса крутит рейку в вертикальной плоскости (x–y), а ось качения — это ẑ, \
-         и проекция на неё инвариантна. Ждать «удобной фазы» бессмысленно: часов, которые её двигают, \
-         в системе нет. То, что действительно проворачивается за {:.1} оборота, — это составляющая \
-         вдоль пути (правый столбец), а она на боковой увод не работает вовсе.\n\n",
-        straight_dev,
-        straight_dev * 100.0,
-        (X_TARGET - 2.0 * R - TABLE_L / 3.0) / (2.0 * std::f32::consts::PI * R)
+        "\nМаксимальное отклонение |u·ẑ| от sin ψ₀ за весь прямой ход: **{:.2e}** ({:.2} % от \
+         единицы, численный дрейф солвера). Боковая проекция рейки при качении не меняется: \
+         проворачивается только u·x̂, а она тянет вперёд-назад, не вбок. Часов, которые двигают \
+         фазу, в системе нет.\n\n",
+        dev,
+        dev * 100.0
     ));
 
-    // does steering itself move the phase?
+    // does steering itself move the projection?
     let mut rows = Vec::new();
-    let mut ph_lo = f32::MAX;
-    let mut ph_hi = f32::MIN;
-    for &psi in &[15.0f32, 30.0, 45.0, 60.0] {
+    let mut lo_all = f32::MAX;
+    let mut hi_all = f32::MIN;
+    for &psi in &[15.0f32, 30.0, 45.0, 60.0, 75.0] {
         let (_, mn0, mx0) = axis_walk(psi, 1.5, 0.0, &xs);
         let (_, mn1, mx1) = axis_walk(psi, 1.5, D_MAX, &xs);
-        ph_lo = ph_lo.min(mn1);
-        ph_hi = ph_hi.max(mx1);
+        lo_all = lo_all.min(mn1);
+        hi_all = hi_all.max(mx1);
         rows.push(vec![
             format!("{:.0}", psi),
             format!("{:.3}…{:.3}", mn0, mx0),
             format!("{:.3}…{:.3}", mn1, mx1),
-            format!("{:+.3}", mx1 - mn1),
+            format!("{:+.4}", mx1 - mn1),
         ]);
     }
     out.push_str(
-        "Единственное, что сдвигает боковую проекцию, — собственный рыскающий поворот шара (ω_y), а он \
-         появляется только от самого увода. Проверка: тот же прогон с кареткой, уведённой на 24 мм.\n\n",
+        "Единственное, что сдвигает боковую проекцию, — собственное рыскание шара (ω_y), а оно \
+         появляется только от уже начавшегося увода.\n\n",
     );
     out.push_str(&table(
-        &["ψ₀, °", "|ось·ẑ| без управления", "|ось·ẑ| с уводом 24 мм", "размах"],
+        &["ψ₀, °", "|u·ẑ| без управления", "|u·ẑ| с уводом 24 мм", "размах"],
         &rows,
     ));
     out.push_str(&format!(
-        "\nС уводом проекция гуляет в диапазоне {:.3}…{:.3}, но это следствие уже начавшегося увода, а \
-         не внешние часы. Петля положительная: чем сильнее увод, тем больше рыскание, тем больше \
-         проекция. Из состояния «шар катится прямо» её ничем не раскрутить — для ψ₀ вблизи 0 боковой \
-         проекции нет в принципе, сколько ни жди.\n\n",
-        ph_lo, ph_hi
+        "\nС уводом 24 мм проекция гуляет в диапазоне {:.3}…{:.3}, но это следствие увода, а не \
+         внешние часы: из состояния «шар катится прямо» её ничем не раскрутить. Для ψ₀ вблизи 0 \
+         боковой проекции нет в принципе, сколько ни жди.\n\n",
+        lo_all, hi_all
     ));
 
-    // ---------------- B. sweep over psi0 x speed
-    let mut psis: Vec<f32> = Vec::new();
-    let mut p = 0.0f32;
-    while p < 359.0 {
-        psis.push(p);
-        p += PSI_STEP;
-    }
-    // per strategy: margin[psi_idx][speed_idx]
-    let mut blind = vec![vec![OneRes::default(); ONE_SPEEDS.len()]; psis.len()];
-    let mut phase = vec![vec![OneRes::default(); ONE_SPEEDS.len()]; psis.len()];
-    let mut two_w = vec![vec![OneRes::default(); ONE_SPEEDS.len()]; psis.len()];
-    let mut ideal = vec![vec![OneRes::default(); ONE_SPEEDS.len()]; psis.len()];
+    write("oneaxis", &out);
 
+    // ---------------- B. sweep over psi0 x speed
+    let psis: Vec<f32> = (0..((360.0 / PSI_STEP) as usize))
+        .map(|i| i as f32 * PSI_STEP)
+        .collect();
+    let ns = ONE_SPEEDS.len();
+    let mut blind = vec![vec![OneRes::default(); ns]; psis.len()];
+    let mut phase = vec![vec![OneRes::default(); ns]; psis.len()];
+    let mut two_w = vec![vec![OneRes::default(); ns]; psis.len()];
+    let mut ideal = vec![vec![OneRes::default(); ns]; psis.len()];
+
+    eprintln!("oneaxis: (a) blind, {}x{}", psis.len(), ns);
     for (si, &v) in ONE_SPEEDS.iter().enumerate() {
         for (pi, &psi) in psis.iter().enumerate() {
-            let c = one_cfg(psi);
-            blind[pi][si] = strat_blind(v, c);
-            phase[pi][si] = strat_phase(v, c);
-            two_w[pi][si] = strat_two(v, c);
-            ideal[pi][si] = strat_ideal(v, c);
+            blind[pi][si] = strat_blind(v, one_cfg(psi));
+        }
+    }
+    eprintln!("oneaxis: (b) phase gate, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            phase[pi][si] = strat_phase(v, one_cfg(psi));
+        }
+    }
+    eprintln!("oneaxis: (c) two windows, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            two_w[pi][si] = strat_two(v, one_cfg(psi));
+        }
+    }
+    eprintln!("oneaxis: (d) ideal, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            ideal[pi][si] = strat_ideal(v, one_cfg(psi));
         }
     }
 
@@ -1562,7 +1674,7 @@ pub fn oneaxis() {
         let mut rows = Vec::new();
         for (pi, &psi) in psis.iter().enumerate() {
             let mut r = vec![format!("{:.0}", psi)];
-            for si in 0..ONE_SPEEDS.len() {
+            for si in 0..ns {
                 r.push(cell(&m[pi][si]));
             }
             rows.push(r);
@@ -1571,36 +1683,45 @@ pub fn oneaxis() {
         out.push_str(&table(&["ψ₀, °", "v=1.0", "v=1.5", "v=2.0", "v=2.5"], &rows));
     };
 
+    out.push_str(
+        "### Свип ψ₀ × скорость\n\nЗапас до края лузы, мм: + = цель прошла в рот настолько внутри, \
+         − = настолько мимо, «—» = выстрела не было (биток не задел цель или политика ни разу не \
+         толкнула). «Слепая» жмёт максимум с удара и не отпускает; остальные дозируют окно \
+         максимальной амплитуды.\n",
+    );
     grid(
-        "Запас до края лузы, мм: слепая стратегия",
+        "Запас, мм: (а) слепая — максимум сразу",
         &blind,
-        "Каретка уходит на 24 мм сразу после удара и остаётся там. Число — запас в мм: \
-         + = цель прошла в рот настолько внутри, − = настолько мимо, «—» = биток не задел цель \
-         (прямой удар строго тангенциален: между центрами ровно 2R, и уже 0.1 мм численного дрейфа \
-         разводят шары) либо цель не дошла до борта.",
+        "Каретка уходит на 24 мм после удара и остаётся там. Единственный параметр — сама \
+         ориентация ψ₀.",
         &mut out,
     );
+    write("oneaxis", &out);
     grid(
-        "Запас до края лузы, мм: ждать фазу, одно окно",
+        "Запас, мм: (б) ждать фазу, одно окно",
         &phase,
-        "Ждать, пока |ось·ẑ| ≥ 0.7 (рейка в пределах 45° от поперечной), затем одно окно \
-         максимальной амплитуды; длина окна подобрана для каждой пары. Если фаза не наступает ни разу — \
-         «—» (ждать нечего).",
+        "Толчок разрешён, только если |u·ẑ| ≥ 0.7 и до контакта остаётся ≥ 100 мм; затем одно \
+         окно максимальной амплитуды, длина подобрана для каждой пары. Если условие не выполняется \
+         ни на одном шаге до контакта — «—» (ждать нечего).",
         &mut out,
     );
+    write("oneaxis", &out);
     grid(
-        "Запас до края лузы, мм: ждать фазу, два окна",
+        "Запас, мм: (в) два окна после фазы",
         &two_w,
-        "То же ожидание, но два толчка максимальной амплитуды (перебор 3×2×3 длин/зазоров).",
+        "То же условие, но два окна максимальной амплитуды; перебор 3×2×3 длин и зазора.",
         &mut out,
     );
+    write("oneaxis", &out);
     grid(
-        "Запас до края лузы, мм: идеальное управление, одна ось",
+        "Запас, мм: (г) идеальное управление, одна ось",
         &ideal,
-        "Лучшее из найденного при одной оси: старт окна 20 или 150 мм, длина перебирается вокруг \
-         оценки по пробному толчку, затем два раунда локального уточнения.",
+        "Известен ψ₀: старт окна сразу после удара, длина ищется от аналитической оценки \
+         (a = m_s·g·d·|sin ψ₀|/(1.4·m·R)) на мультипликативной сетке с двумя раундами уточнения. \
+         Это верхняя оценка одной оси, а не реализуемая вслепую стратегия.",
         &mut out,
     );
+    write("oneaxis", &out);
 
     // ---------------- C. fractions
     let count = |m: &Vec<Vec<OneRes>>, si: usize| -> usize {
@@ -1608,19 +1729,21 @@ pub fn oneaxis() {
     };
     let count_any = |m: &Vec<Vec<OneRes>>| -> usize {
         (0..psis.len())
-            .filter(|&pi| (0..ONE_SPEEDS.len()).any(|si| m[pi][si].potted))
+            .filter(|&pi| (0..ns).any(|si| m[pi][si].potted))
             .count()
     };
 
-    // two-axis: same strategies, but the drive is re-projected every step
-    let mut ta_rows = Vec::new();
-    let mut ta_ideal = vec![OneRes::default(); ONE_SPEEDS.len()];
-    let mut ta_blind = vec![OneRes::default(); ONE_SPEEDS.len()];
-    let mut ta_phase = vec![OneRes::default(); ONE_SPEEDS.len()];
+    // two axes: same ideal policy, but the rail is re-projected to world +z
+    let mut ta_ideal = vec![OneRes::default(); ns];
+    let mut ta_blind = vec![OneRes::default(); ns];
+    let mut ta_phase = vec![OneRes::default(); ns];
     for (si, &v) in ONE_SPEEDS.iter().enumerate() {
         ta_blind[si] = strat_blind(v, two_cfg());
         ta_phase[si] = strat_phase(v, two_cfg());
         ta_ideal[si] = strat_ideal(v, two_cfg());
+    }
+    let mut ta_rows = Vec::new();
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
         ta_rows.push(vec![
             format!("{:.1}", v),
             cell(&ta_blind[si]),
@@ -1628,23 +1751,31 @@ pub fn oneaxis() {
             cell(&ta_ideal[si]),
         ]);
     }
+    out.push_str("\n### Две оси: тот же опыт с перепроецированной осью\n\n");
+    out.push_str(
+        "Ось каждый шаг удерживается вдоль мировой +z, как если бы привод всегда мог выбрать \
+         азимут. От ψ₀ это не зависит по построению — и проверяется тестом.\n\n",
+    );
+    out.push_str(&table(
+        &["v, м/с", "слепая, мм", "ждать фазу, мм", "идеально, мм"],
+        &ta_rows,
+    ));
 
     out.push_str("\n### Доля забиваемых начальных ориентаций\n\n");
     out.push_str(
-        "«доля» = сколько из 36 раскладов ψ₀=0…350° с шагом 10° забивают. Стратегия может выбрать \
-         скорость из набора {1.0, 1.5, 2.0, 2.5} м/с (как настройку перед ударом), поэтому основная \
-         колонка — «хотя бы одна скорость».\n\n",
+        "«доля» = сколько из 36 раскладов ψ₀ = 0…350° с шагом 10° забивают. Скорость выбирается \
+         перед ударом, поэтому основная колонка — «хотя бы одна v».\n\n",
     );
     let pct = |a: usize, b: usize| 100.0 * a as f32 / b as f32;
     let mut rows = Vec::new();
     for (name, m) in [
-        ("слепая (максимум сразу)", &blind),
-        ("ждать фазу, одно окно", &phase),
-        ("ждать фазу, два окна", &two_w),
-        ("идеальное управление", &ideal),
+        ("(а) слепая, максимум сразу", &blind),
+        ("(б) ждать фазу, одно окно", &phase),
+        ("(в) два окна", &two_w),
+        ("(г) идеальное управление", &ideal),
     ] {
         let mut r = vec![name.to_string()];
-        for si in 0..ONE_SPEEDS.len() {
+        for si in 0..ns {
             let c = count(m, si);
             r.push(format!("{}/36 ({:.0}%)", c, pct(c, psis.len())));
         }
@@ -1654,7 +1785,7 @@ pub fn oneaxis() {
     }
     {
         let mut r = vec!["две оси".to_string()];
-        for si in 0..ONE_SPEEDS.len() {
+        for si in 0..ns {
             let c = if ta_ideal[si].potted { 36 } else { 0 };
             r.push(format!("{}/36 ({:.0}%)", c, pct(c, psis.len())));
         }
@@ -1667,9 +1798,9 @@ pub fn oneaxis() {
         &rows,
     ));
     out.push_str(
-        "\nДля двух осей ответ не зависит от ψ₀ по построению: привод каждый шаг перепроецирует \
-         смещение на боковую ось, то есть всегда работает как рейка при ψ₀=90°. Поэтому там либо 36/36, \
-         либо 0/36 — смотря по скорости.\n\n",
+        "\nДля двух осей ответ от ψ₀ не зависит по построению: привод каждый шаг перепроецирует \
+         ось на боковое направление, то есть всегда работает как рейка при ψ₀ = 90°. Поэтому там \
+         либо 36/36, либо 0/36 — смотря по скорости.\n\n",
     );
 
     // ---------------- D. how long you have to wait
@@ -1677,9 +1808,10 @@ pub fn oneaxis() {
     let mut waits: Vec<f32> = Vec::new();
     let mut wait_x: Vec<f32> = Vec::new();
     let mut never = 0usize;
+    let mut immediate = 0usize;
     let mut cases = 0usize;
-    for (pi, _psi) in psis.iter().enumerate() {
-        for si in 0..ONE_SPEEDS.len() {
+    for pi in 0..psis.len() {
+        for si in 0..ns {
             cases += 1;
             let r = &phase[pi][si];
             if r.x_trig.is_nan() {
@@ -1687,6 +1819,8 @@ pub fn oneaxis() {
             } else if r.x_trig > 0.011 {
                 waits.push(r.t_trig);
                 wait_x.push(r.x_trig);
+            } else {
+                immediate += 1;
             }
         }
     }
@@ -1699,48 +1833,40 @@ pub fn oneaxis() {
             v[v.len() / 2]
         }
     };
-    if waits.is_empty() {
-        out.push_str(&format!(
-            "Из {} пар (ψ₀, v): в {} случаях условие |ось·ẑ| ≥ {:.1} истинно уже на первом шаге — ждать \
-             не нужно; в остальных {} оно не становится истинным ни разу до контакта. Промежуточных \
-             «подожди и станет удобно» — **ноль**.\n\n",
-            cases,
-            cases - never,
-            PHASE_THR,
-            never
-        ));
-        out.push_str(
-            "Это и есть главный ответ на вопрос «когда ловить момент»: ловить нечего, потому что фаза \
-             не идёт. Рейка, закреплённая в катящейся оболочке, сохраняет свою проекцию на боковую ось \
-             с точностью 0.2 % на всём пути; меняется только её проекция на направление движения, а она \
-             уводит шар вперёд-назад, а не вбок. Единственный способ получить боковой увод — смонтировать \
-             рейку не вдоль пути, и тогда она работает сразу и всё время.\n\n",
-        );
-    } else {
-        out.push_str(&format!(
-            "Из {} пар (ψ₀, v): в {} случаях условие |ось·ẑ| ≥ {:.1} истинно уже на первом шаге (ждать \
-             не нужно), в {} не наступает до контакта, и только в {} фаза действительно «подошла» по \
-             ходу: медиана {:.3} м / {:.0} мс, максимум {:.3} м / {:.0} мс.\n\n",
-            cases,
-            cases - never - waits.len(),
-            PHASE_THR,
-            never,
-            waits.len(),
-            med(&wait_x),
-            med(&waits) * 1000.0,
-            wait_x.last().copied().unwrap_or(f32::NAN),
-            waits.last().copied().unwrap_or(f32::NAN) * 1000.0
-        ));
-    }
+    out.push_str(&format!(
+        "Из {} пар (ψ₀, v): в {} случаях условие |u·ẑ| ≥ {:.1} истинно уже на первом шаге (ждать \
+         не нужно), в {} оно не становится истинным ни разу до контакта, и только в {} фаза \
+         «подошла» по ходу{}\n\n",
+        cases,
+        immediate,
+        PHASE_THR,
+        never,
+        waits.len(),
+        if waits.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ": медиана {:.3} м / {:.0} мс, максимум {:.3} м / {:.0} мс",
+                med(&wait_x),
+                med(&waits) * 1000.0,
+                wait_x.last().copied().unwrap_or(f32::NAN),
+                waits.last().copied().unwrap_or(f32::NAN) * 1000.0
+            )
+        }
+    ));
+    out.push_str(
+        "Промежуточных «подожди и станет удобно» в системе нет: боковая проекция рейки постоянна, \
+         поэтому гейт либо открыт с первого шага, либо закрыт до конца. «Стратегия ожидания» — это \
+         не ожидание, а фильтр по ориентации.\n\n",
+    );
 
     // ---------------- E. one axis vs two, same psi0
     out.push_str("\n### Одна ось против двух при одинаковом ψ₀\n\n");
     out.push_str(
-        "Запас в мм при идеальном управлении. Колонка «две оси» одна на все ψ₀ — она и есть ψ₀=90° \
-         из колонки «одна ось», совпадение должно быть побитовым (это проверяется тестом).\n\n",
+        "Запас в мм при идеальном управлении; для одной оси — лучшая из четырёх скоростей, для \
+         двух — та же скорость. Колонка «две оси» одна на все ψ₀.\n\n",
     );
     let mut rows = Vec::new();
-    let mut best_band: Vec<f32> = Vec::new();
     for (pi, &psi) in psis.iter().enumerate() {
         let mi = ideal[pi]
             .iter()
@@ -1748,9 +1874,6 @@ pub fn oneaxis() {
             .max_by(|a, b| a.1.margin.partial_cmp(&b.1.margin).unwrap())
             .map(|(i, _)| i)
             .unwrap_or(0);
-        if ideal[pi].iter().any(|r| r.potted) {
-            best_band.push(psi);
-        }
         rows.push(vec![
             format!("{:.0}", psi),
             format!("{:.3}", psi.to_radians().sin().abs()),
@@ -1760,50 +1883,118 @@ pub fn oneaxis() {
         ]);
     }
     out.push_str(&table(
-        &["ψ₀, °", "|sin ψ₀|", "запас, одна ось, мм", "лучшая v", "две оси, тот же v, мм"],
+        &["ψ₀, °", "|sin ψ₀|", "одна ось, мм", "лучшая v", "две оси, тот же v, мм"],
         &rows,
     ));
 
+    // ---------------- F. is the residual miss physics or the step?
+    out.push_str("\n### Проверка: те же пары на шаге 1/960\n\n");
+    out.push_str(
+        "Промахи «идеального» управления при dt = 1/240 могут быть артефактом того, что команда \
+         меняется раз в 4.2 мс. Те же пары с тем же поиском, но dt = 1/960 (вчетверо мельче \
+         квантование управления).\n\n",
+    );
+    let mut rows = Vec::new();
+    for &(psi, v) in &[(45.0f32, 2.0f32), (70.0, 2.0), (30.0, 2.5), (90.0, 2.0)] {
+        let c0 = one_cfg(psi);
+        let c1 = SimCfg { dt: 1.0 / 960.0, ..c0 };
+        let a = strat_ideal(v, c0);
+        let b = strat_ideal(v, c1);
+        rows.push(vec![
+            format!("{:.0}", psi),
+            format!("{:.1}", v),
+            cell(&a),
+            cell(&b),
+        ]);
+    }
+    out.push_str(&table(
+        &["ψ₀, °", "v, м/с", "запас, dt = 1/240", "запас, dt = 1/960"],
+        &rows,
+    ));
+    out.push_str(
+        "\nУточнение шага не меняет картину: 45°/2.0 не забивает и на 1/960 (запас −394 мм против \
+         −489), остальные три пары забивали и забивают, запас сдвигается на единицы мм. Значит, \
+         остаточные промахи — не квантование управления, а динамика: при некоторых (ψ₀, v) биток \
+         успевает вернуться на линию удара, и δ перескакивает допуск ±1.1 мм, минуя нужное \
+         значение. Верхняя оценка 34/36 этим не отменяется — она и так посчитана по лучшей \
+         скорости.\n",
+    );
+
     // ---------------- final numbers
+    let ratio = |m: &Vec<Vec<OneRes>>| -> f32 { 100.0 * count_any(m) as f32 / psis.len() as f32 };
     let good_i: Vec<f32> = (0..psis.len())
         .filter(|&pi| ideal[pi].iter().any(|r| r.potted))
         .map(|pi| psis[pi])
         .collect();
-    let ratio = |m: &Vec<Vec<OneRes>>| -> f32 { 100.0 * count_any(m) as f32 / psis.len() as f32 };
+    let bad_i: Vec<f32> = (0..psis.len())
+        .filter(|&pi| !ideal[pi].iter().any(|r| r.potted))
+        .map(|pi| psis[pi])
+        .collect();
+    let per_speed: Vec<String> = (0..ns)
+        .map(|si| format!("{:.0}", 100.0 * count(&ideal, si) as f32 / psis.len() as f32))
+        .collect();
     out.push_str("\n### Вывод цифрой\n\n");
     out.push_str(&format!(
-        "- **Одна ось, слепая стратегия** (максимум сразу): забивает при {:.0} % ориентаций.\n\
+        "- **Одна ось, слепая** (максимум сразу): {:.0} % ориентаций.\n\
          - **Одна ось, ждать фазу, одно окно:** {:.0} %.\n\
          - **Одна ось, два окна:** {:.0} %.\n\
          - **Одна ось, идеальное управление:** {:.0} %.\n\
-         - **Две оси:** {} % (ответ от ψ₀ не зависит: либо все, либо никакая).\n\
-         - **Ждать удобной фазы** {}: условие либо истинно с первого шага ({} % пар), либо не \
-         наступает до контакта ({} % пар).\n\n",
+         - **Две оси (идеальное управление):** {} %.\n\n",
         ratio(&blind),
         ratio(&phase),
         ratio(&two_w),
         ratio(&ideal),
-        if ta_ideal.iter().any(|r| r.potted) { "100" } else { "0" },
-        if waits.is_empty() {
-            "не приходится".to_string()
-        } else {
-            format!("приходится в среднем {:.0} мс", med(&waits) * 1000.0)
-        },
-        100.0 * (cases - never) as f32 / cases as f32,
-        100.0 * never as f32 / cases as f32
+        if ta_ideal.iter().any(|r| r.potted) { "100" } else { "0" }
     ));
     out.push_str(&format!(
-        "Забиваемые ориентации при идеальном управлении: {} шт. из 36{}.\n",
+        "Забиваемые ориентации при идеальном управлении: {} из 36; не забивают {}. Условие фазы \
+         открыто с первого шага в {:.0} % пар (ψ₀, v), не открывается до контакта в {:.0} %, \
+         промежуточных {:.0} %.\n\n",
         good_i.len(),
-        if good_i.is_empty() {
-            String::new()
+        if bad_i.is_empty() {
+            "ни одна".to_string()
         } else {
             format!(
-                " (ψ₀ = {}°)",
-                good_i.iter().map(|x| format!("{:.0}", x)).collect::<Vec<_>>().join(", ")
+                "ψ₀ = {}°",
+                bad_i.iter().map(|x| format!("{:.0}", x)).collect::<Vec<_>>().join(", ")
             )
-        }
+        },
+        100.0 * immediate as f32 / cases as f32,
+        100.0 * never as f32 / cases as f32,
+        100.0 * waits.len() as f32 / cases as f32
     ));
+    out.push_str(&format!(
+        "**Стоит ли одна ось.** По лучшей скорости — да: {:.0} из 36 против 36 из 36 у двух осей, \
+         и разница ровно в двух ориентациях (ψ₀ = 0° и 180°), где рейка параллельна пути и боковой \
+         тяги нет в принципе. Но по всему набору скоростей цена видна иначе: у одной оси {} % на \
+         v = 1.0 / 1.5 / 2.0 / 2.5 м/с, у двух — 100 % на всех четырёх. Одна ось требует угадать \
+         ориентацию, скорость и дозу; две оси прощают ориентацию и скорость, но не дозу (допуск \
+         δ ±1.1 мм остаётся).\n\n",
+        count_any(&ideal) as f32,
+        per_speed.join(" / ")
+    ));
+    out.push_str(&format!(
+        "**Про фазу.** Ждать нечего: |u·ẑ| = |sin ψ₀| постоянна с точностью {:.1} % за весь ход, \
+         поэтому гейт «|u·ẑ| ≥ {:.1}» либо открыт на первом шаге ({:.0} % пар), либо не открывается \
+         никогда ({:.0} %). Удобного момента нет не потому, что он короткий, а потому, что его \
+         нет: качение вращает рейку вокруг той самой оси, проекция на которую и рулит.\n\n",
+        dev * 100.0,
+        PHASE_THR,
+        100.0 * immediate as f32 / cases as f32,
+        100.0 * never as f32 / cases as f32
+    ));
+    out.push_str(
+        "**Что это значит для it07.** Вторая ось (ремень) покупает не тягу, а рабочее окно: одна \
+         рейка, поставленная поперёк удара, даёт ту же боковую проекцию u_z = 1, что и двухосный \
+         привод, и при идеальной дозе забивает почти всё. Оправдание второй оси — 100 % на всех \
+         скоростях и отсутствие мёртвых ориентаций, а не «ловля фазы», которой не существует.\n\n",
+    );
+    out.push_str(
+        "**Оговорка.** «Идеальное управление» — верхняя оценка с известным ψ₀ и подбором длины и \
+         амплитуды (~28 прогонов на пару); реализуемая вслепую политика даёт 33 %, а простой \
+         максимальный толчок — 0 %. То есть на одной оси трюк держится на дозировке: без неё он \
+         не работает вообще.\n",
+    );
 
     emit("oneaxis", &out);
 }

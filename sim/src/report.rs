@@ -5,6 +5,12 @@ pub const HEADER: &str = "# apool-sim — шар с внутренней мас�
 
 pub fn emit(id: &str, body: &str) {
     println!("{body}");
+    write(id, body);
+}
+
+/// Same as `emit` without the stdout copy — used for checkpoints during a long
+/// sweep, so an interrupted run still leaves a coherent section on disk.
+pub fn write(id: &str, body: &str) {
     let path = Path::new("results.md");
     let mut doc = match fs::read_to_string(path) {
         Ok(d) => d,
