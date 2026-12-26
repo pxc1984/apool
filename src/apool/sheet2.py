@@ -48,6 +48,13 @@ def _fmt(v):
     return s if len(s.replace("-", "").replace(".", "")) > 1 else f"{v:.1f}"
 
 
+def _col(style):
+    """Цвет линии: fg, fg2, fg3 — три оттенка, acc — акцент."""
+    if style.startswith("acc"):
+        return "acc"
+    return {"fg2": "fg2", "fg3": "fg3"}.get(style, "fg")
+
+
 def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
          hlines=(), dots=(), legend="tr"):
     """График в прямоугольнике (x0,y0,w,h). series = [(подпись, точки, стиль)]."""
@@ -83,7 +90,7 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
         d = " ".join(f"{'M' if i == 0 else 'L'} {X(px):.2f} {Y(py):.2f}"
                      for i, (px, py) in enumerate(pts))
         dash = ' stroke-dasharray="2.4 1.3"' if style.endswith("dash") else ""
-        col = "acc" if style.startswith("acc") else "fg"
+        col = _col(style)
         out.append(f'<path d="{d}" fill="none" stroke="{col}" stroke-width="0.55" '
                    f'stroke-linejoin="round"{dash}/>')
     for px, py, lab in dots:
@@ -91,13 +98,18 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
         if lab:
             out.append(_t(X(px) + 2.4, Y(py) - 1.6, lab, 1.75, "start", "fg", MONO, "bold"))
     lw = max(6.2 + len(lab) * 0.95 for lab, _, _ in series)
-    lx = (x0 + w - 2.2 - lw) if legend == "tr" else (x0 + 2.6)
-    out.append(f'<rect x="{lx-1.6:.2f}" y="{y0+1.2:.2f}" width="{lw+2.6:.2f}" '
+    if legend == "tr":
+        lx, ly = x0 + w - 2.2 - lw, y0 + 3.0
+    elif legend == "bl":
+        lx, ly = x0 + 2.6, y0 + h - 3.4 * len(series) + 1.0
+    else:
+        lx, ly = x0 + 2.6, y0 + 3.0
+    out.append(f'<rect x="{lx-1.6:.2f}" y="{ly-2.0:.2f}" width="{lw+2.6:.2f}" '
                f'height="{3.4*len(series)+1.2:.2f}" fill="bg" fill-opacity="0.92" stroke="none"/>')
-    ly = y0 + 3.0
+    ly = ly + 0.8
     for lab, pts, style in series:
         dash = ' stroke-dasharray="2.4 1.3"' if style.endswith("dash") else ""
-        col = "acc" if style.startswith("acc") else "fg"
+        col = _col(style)
         out.append(f'<line x1="{lx:.2f}" y1="{ly-0.6:.2f}" x2="{lx+5:.2f}" y2="{ly-0.6:.2f}" '
                    f'stroke="{col}" stroke-width="0.6"{dash}/>')
         out.append(_t(lx + 6.2, ly, lab, 1.7, "start", "fg", FONT))
