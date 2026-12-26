@@ -77,6 +77,10 @@ pub struct SimCfg {
     /// (two-axis) drive this must be unobservable; with a body-fixed rail it
     /// is the rail's azimuth that matters, not the shell's phase.
     pub init_rot_axis: Vector,
+    /// Idealized two-axis drive: the joint axis is re-projected onto world +Z
+    /// at every step, whatever the shell is doing. One motor on one rail cannot
+    /// do this; it is the upper bound two orthogonal drives would reach.
+    pub world_lateral: bool,
 }
 
 impl Default for SimCfg {
@@ -88,6 +92,7 @@ impl Default for SimCfg {
             slider: true,
             joint_axis: Vector::Z,
             init_rot_axis: Vector::ZERO,
+            world_lateral: false,
         }
     }
 }
@@ -108,6 +113,8 @@ pub struct Sim {
     /// Carriage axis in the ball's own frame. It is fixed in the shell, so the
     /// world direction is rotation * axis_local and turns as the ball rolls.
     pub joint_axis_local: Vector,
+    /// Keep the joint axis on world +Z every step (idealized two-axis drive).
+    pub world_lateral: bool,
 }
 
 const G_GROUND: Group = Group::GROUP_1;
@@ -177,6 +184,20 @@ impl Sim {
                 .collision_groups(ball_groups()),
         );
 
+        // A world-lateral (two-axis) drive must already point along +Z at the
+        // strike, whatever local vector that happens to be for this shell pose.
+        let axis_local = if cfg.world_lateral {
+            world
+                .bodies
+                .get(cue)
+                .unwrap()
+                .rotation()
+                .inverse()
+                .mul_vec3(Vector::Z)
+        } else {
+            cfg.joint_axis
+        };
+
         let mut slider = None;
         let mut joint = None;
         if cfg.slider {
@@ -200,7 +221,7 @@ impl Sim {
             let j = world.insert_impulse_joint(
                 cue,
                 sl,
-                PrismaticJointBuilder::new(cfg.joint_axis)
+                PrismaticJointBuilder::new(axis_local)
                     .local_anchor1(Vector::ZERO)
                     .local_anchor2(Vector::ZERO)
                     .limits([-D_MAX, D_MAX])
@@ -226,7 +247,8 @@ impl Sim {
             z0,
             max_track_err: 0.0,
             cmd_hold: 0,
-            joint_axis_local: cfg.joint_axis,
+            joint_axis_local: axis_local,
+            world_lateral: cfg.world_lateral,
         }
     }
 
@@ -248,6 +270,17 @@ impl Sim {
 
     pub fn step(&mut self) {
         if let Some(jh) = self.joint {
+            if self.world_lateral {
+                // Re-project the rail onto world +Z every step. The bodies'
+                // relative rotation is locked by the joint, so both local axes
+                // get the same inverse rotation applied to +Z.
+                let r1 = *self.world.bodies.get(self.cue).unwrap().rotation();
+                let a1 = r1.inverse().mul_vec3(Vector::Z);
+                self.joint_axis_local = a1;
+                let j = self.world.impulse_joints.get_mut(jh, true).unwrap();
+                j.data.set_local_axis1(a1);
+                j.data.set_local_axis2(a1);
+            }
             let off = self.state().off;
             let err = self.cmd - off;
             let v_des = (err / self.act.prop).clamp(-self.act.vmax, self.act.vmax);
