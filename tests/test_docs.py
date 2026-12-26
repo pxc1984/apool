@@ -49,6 +49,7 @@ class DocsNumbersTest(unittest.TestCase):
         doc = read("docs/design.md")
         mass = v0.rotor_share() * P.BALL_M
         self.assertIn(f"{v0.hold_speed(mass):.2f}", doc)               # 1.53
+        self.assertIn(f"{mass:.1f}", doc)                              # 108.8
         self.assertIn(f"{v0.spinup_time(mass):.2f}", doc)              # 0.78
         self.assertIn(f"{v0.patch_ratio(1.0):.2f}", doc)               # 2.19
 
