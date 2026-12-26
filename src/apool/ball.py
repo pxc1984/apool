@@ -83,8 +83,8 @@ def extras_mass():
 
 
 def fixed_mass():
-    """Всё, что не балласт в ступице: оболочка, скелет, привод, электроника, клей."""
-    return (shell_mass() + tube_mass() + rotor_mass() + magnet_mass()
+    """Всё, что не балласт в ступице: оболочка, шов, скелет, привод, электроника, клей."""
+    return (shell_mass() + P.SEAM_M / 1000.0 + tube_mass() + rotor_mass() + magnet_mass()
             + extras_mass() + ballast_rim_mass() + P.GLUE_MISC / 1000.0)
 
 
@@ -97,8 +97,9 @@ def mass_budget():
     """Спецификация: (номер, узел, масса г). Ни одно число не вписано руками."""
     rows = [
         (1, "корпус: литой компаунд, стенка %.1f мм" % P.WALL, shell_mass() * 1000),
-        (2, "шов по экватору: лап + эпоксид", 0.0),
-        (3, "тоннель Ti Ø%.0f/%.0f, W-стержень внутри" % (P.TUBE_OD, P.TUBE_ID), tube_mass() * 1000),
+        (2, "шов по экватору: лап + эпоксид", P.SEAM_M),
+        (3, "тоннель Ti Ø%.0f/Ø%.0f (стенка %.1f мм, полый)" % (
+            P.TUBE_OD, P.TUBE_ID, (P.TUBE_OD - P.TUBE_ID) / 2.0), tube_mass() * 1000),
         (4, "ротор: 2 диска Ø%.0f/Ø%.0f" % (P.ROTOR_OD, P.ROTOR_ID), rotor_mass() * 1000),
         (5, "магниты NdFeB, %d шт" % P.MAG_N, magnet_mass() * 1000),
         (6, "статор: PCB-панкейк Ø%.0f" % P.STATOR_OD, P.MASS_EXTRA["stator"]),

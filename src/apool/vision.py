@@ -11,22 +11,32 @@ from . import params as P
 from .ball import outer_r
 
 
-def mm_per_px():
-    return P.TABLE_MM[0] / P.CAM_PX[0]
+def mm_per_px(axis="x"):
+    """Миллиметров на пиксель по оси кадра.
+
+    Сенсор 16:9, стол 2:1, поэтому квадратный пиксель покрывает разную длину
+    по осям: 2540/3840 = 0.661 мм по x, 1270/2160 = 0.588 мм по y. Модель,
+    которая берёт только ось x, завышает разрешение по y на 12%.
+    """
+    i = 0 if axis.lower() == "x" else 1
+    return P.TABLE_MM[i] / P.CAM_PX[i]
 
 
-def ball_px():
-    return P.BALL_D / mm_per_px()
+def ball_px(axis="x"):
+    """Диаметр шара в пикселях по оси кадра."""
+    return P.BALL_D / mm_per_px(axis)
 
 
 def parallax_mm(tilt_deg=None):
-    """Видимый центр сферы смещён от точки контакта на h·tan(наклон).
+    """Смещение видимого центра сферы от точки контакта: r·sin(угол).
 
-    У надголовной камеры ~0, у наклонной — до трети шара. Калибруется,
-    но забыть про это = систематическая ошибка прицела.
+    Центр сферы лежит на r выше точки контакта; камера видит его проекцию на
+    плоскость изображения. Смещение — проекция вертикального отрезка r, то
+    есть r·sinθ (а не r·tanθ: tan дал бы 16.5 мм при 30°, что завышает на 15%).
+    При 30° это 14.3 мм, четверть диаметра шара.
     """
     tilt = P.CAM_TILT_DEG if tilt_deg is None else tilt_deg
-    return (outer_r() * 1000.0) * math.tan(math.radians(tilt))
+    return (outer_r() * 1000.0) * math.sin(math.radians(tilt))
 
 
 def latency_ms():

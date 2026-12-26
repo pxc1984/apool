@@ -23,8 +23,8 @@ def active_sides():
 def torque_const(turns=None):
     """Постоянная момента, Н·м/А: k_t = N·B·l·r_ср.
 
-    Сила на проводник F = B·I·l, момент F·r. Двенадцать пар полюсов дают
-    двенадцать катушек, в зазоре работают обе стороны каждой.
+    Сила на проводник F = B·I·l, момент F·r. Двенадцать пар полюсов (24 магнита)
+    дают двенадцать катушек, в зазоре работают обе стороны каждой.
     """
     n = P.COIL_TURNS if turns is None else turns
     return (active_sides() * P.MAG_B_GAP * (P.MAG_BAND_MM / 1000.0)
@@ -32,7 +32,7 @@ def torque_const(turns=None):
 
 
 def phase_current(tau=None, turns=None):
-    """Ток, нужный для момента tau. Это и есть главное ограничение схемы."""
+    """Ток, нужный для момента tau. Это и главное ограничение схемы."""
     tau = P.TAU_DUMP if tau is None else tau
     return tau / torque_const(turns)
 
@@ -55,9 +55,13 @@ def bemf(rpm=None, turns=None):
 
 
 def bus_min(turns=None, rpm=None):
-    """Минимальное напряжение шины в момент сброса: падение на меди + BEMF + запас."""
+    """Минимальное напряжение шины в момент сброса.
+
+    six-step: в любой момент ток идёт через две фазы последовательно, поэтому
+    падение на меди — 2·I·R_фазы (линейное, а не фазное), плюс BEMF и запас.
+    """
     i = phase_current(turns=turns)
-    return i * phase_resistance(turns) + bemf(rpm, turns) + P.BUS_MARGIN
+    return P.CONDUCTING_PHASES * i * phase_resistance(turns) + bemf(rpm, turns) + P.BUS_MARGIN
 
 
 def pack_esr():
@@ -88,8 +92,13 @@ def cap_for(ripple=0.4):
 
 
 def copper_loss():
-    """Джоулево тепло на один сброс: I²R·t."""
-    return phase_current() ** 2 * phase_resistance() * dump_time()
+    """Джоулево тепло на один сброс: I²·R на проводящих фазах за время t.
+
+    six-step: в любой момент проводят две фазы последовательно — P = 2·I²·R_ф.
+    Масса меди при этом считается по всем трём фазам (она вся в обмотке),
+    поэтому нагрев = 2·I²·R·t / (m_Cu·c).
+    """
+    return P.CONDUCTING_PHASES * phase_current() ** 2 * phase_resistance() * dump_time()
 
 
 def copper_mass():
@@ -116,9 +125,9 @@ def chain():
          f"плотность тока {i / (math.pi*(P.WIRE_D_MM/2000.0)**2)/1e6:.0f} А/мм² (импульс 4 мс)"),
         ("5. Фаза", f"{phase_resistance():.2f} Ом",
          f"{P.COILS_PER_PHASE} катушки × {P.COIL_TURNS} витков × {P.MEAN_TURN_MM:.0f} мм"),
-        ("6. Падение на меди", f"{i*phase_resistance():.2f} В", "I·R"),
+        ("6. Падение на меди", f"{P.CONDUCTING_PHASES*i*phase_resistance():.2f} В", "2·I·R (six-step)"),
         ("7. Противо-ЭДС", f"{bemf():.2f} В", f"k_e·ω, {P.OMEGA_CLEAN_RPM} об/мин"),
-        ("8. Шина", f"{bus_min():.2f} В минимум", "I·R + BEMF + запас"),
+        ("8. Шина", f"{bus_min():.2f} В минимум", "2·I·R + BEMF + запас"),
         ("9. Сборка", f"{P.PACK_S}S, {pack_nominal():.1f} В, {P.CELL_AH*1000:.0f} мА·ч",
          f"ESR {pack_esr():.2f} Ом -> просадка {sag():.2f} В"),
         ("10. Буферная ёмкость", f"{cap_for()*1e3:.0f} мФ", "I·t/ΔU при ΔU 0.4 В"),
@@ -131,11 +140,12 @@ def chain():
 
 
 def table(turns=(12, 16, 20, 24, 30, 40)):
-    """Как выбор числа витков разменивает ток на напряжение.
+    """Как выбор числа витков разменивает ток на сопротивление и шину.
 
     Строки не пропорциональны: k_t линейно по виткам, сопротивление — по
-    квадрату, поэтому напряжение растёт медленнее тока, но всё равно упирается
-    в 7.4 В сборки. Это и есть точка выбора.
+    квадрату, поэтому I·R постоянно, а шина растёт только за счёт BEMF.
+    Развилка — ток и масса меди, а не «упор в 7.4 В»: до напряжения сборки
+    не доходит ни одна строка (максимум ~3.8 В при 40 витках).
     """
     out = []
     for n in turns:

@@ -1,5 +1,6 @@
 # сборка
-build/
+build/*
+!build/report.txt
 .venv/
 __pycache__/
 *.py[cod]
