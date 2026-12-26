@@ -10,7 +10,7 @@ import os
 import re
 import unittest
 
-from apool import ball, control, drive, params as P, v0
+from apool import ball, control, drive, mass, params as P, v0
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -33,17 +33,42 @@ class DocsNumbersTest(unittest.TestCase):
                 self.assertIn(value, doc)
 
     def test_inertia_and_thresholds_are_in_docs(self):
-        readme = read("README.md")
         design = read("docs/design.md")
         chain = read("docs/chain.md")
-        self.assertIn(f"{ball.inertia_ratio()*100:.1f}%", readme)       # 98.0%
-        self.assertIn(f"{ball.inertia_ratio_z()*100:.1f}%", readme)     # 100.7%
         self.assertIn(f"{control.no_slip_torque()*1000:.2f}", chain)    # 13.27
-        self.assertIn(f"{abs(control.hold_roll_speed())*1000:.1f}", readme)  # 39.8
         self.assertIn(f"{control.gyro_torque(1.0)*1000:.2f}", chain)    # 9.42
         self.assertIn(f"{control.gyro_clean_limit():.2f}", chain)       # 1.01
         self.assertIn("61.8", design)
         self.assertIn("0.425", design)
+
+    def test_mass_numbers_are_in_readme_and_design(self):
+        readme = read("README.md")
+        design = read("docs/design.md")
+        dmax = mass.max_offset_mm()
+        checks = {
+            readme: [
+                f"{dmax:.1f} мм",
+                f"{mass.torque_nm()*1000:.2f} мН·м",
+                f"{mass.accel_mps2():.2f} м/с²",
+                f"{mass.inertia_ratio(axis='iso'):.3f}",
+                f"{mass.inertia_ratio(d_mm=dmax, axis='perp'):.3f}",
+                f"{mass.correction_mm_per_m(1.0):.0f}",
+                f"{mass.correction_mm_per_m(1.0, axis_factor=0.5):.0f}",
+                f"{mass.correction_mm_per_m(1.0, axis_factor=3.141592653589793/4):.0f}",
+                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),
+                "$60",
+            ],
+            design: [
+                f"{mass.energy_per_correction_j()*1000:.0f} мДж",
+                f"{mass.residual_limit_d_mm():.2f} мм",
+                f"{mass.slip_ceiling():.2f} м/с²",
+                f"{mass.geometry_table()[-1]['a_real']:.2f} м/с²",
+            ],
+        }
+        for doc, values in checks.items():
+            for value in values:
+                with self.subTest(value=value):
+                    self.assertIn(value, doc)
 
     def test_v0_numbers_are_in_docs(self):
         doc = read("docs/design.md")
@@ -55,7 +80,7 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        block = doc.split("## BOM на один шар")[1].split("## Оснастка")[0]
+        block = doc.split("## BOM на один шар")[1].split("## Что выброшено")[0]
         amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
         # в блоке итог тоже с $, поэтому сумма строк = итог - он же
         total = max(amounts)
@@ -64,9 +89,9 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_n_ball_totals_are_consistent(self):
         doc = read("docs/cost.md")
-        one = int(re.search(r"1 шар, POM \| \$(\d+)", doc).group(1))
-        two = int(re.search(r"2 шара, POM \| \$(\d+)", doc).group(1))
-        three = int(re.search(r"3 шара, POM \| \$(\d+)", doc).group(1))
+        one = int(re.search(r"1 шар, вариант 4 \| \$(\d+)", doc).group(1))
+        two = int(re.search(r"2 шара, вариант 4 \| \$(\d+)", doc).group(1))
+        three = int(re.search(r"3 шара, вариант 4 \| \$(\d+)", doc).group(1))
         self.assertEqual(two, 2 * one)
         self.assertEqual(three, 3 * one)
 
