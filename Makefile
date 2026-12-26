@@ -42,6 +42,8 @@ V0_SVG  := fig/apool-v0.svg
 V0_PDF  := fig/apool-v0.pdf
 MASS_SVG := fig/apool-mass.svg
 MASS_PDF := fig/apool-mass.pdf
+RAD_SVG  := fig/apool-radial.svg
+RAD_PDF  := fig/apool-radial.pdf
 REPORT  := build/report.txt
 
 MODULES := $(wildcard $(SRC)/apool/*.py)
@@ -103,25 +105,26 @@ $(REPORT): $(MODULES) | $(DEPS)
 	$(PY) -m apool.cli report | tee $@
 
 # --- чертёж и PDF --------------------------------------------------------------
-fig: $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG)
+fig: $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG) $(RAD_SVG)
 
 $(FIG_SVG): $(MODULES) | $(DEPS)
 	@mkdir -p fig
 	$(PY) -m apool.cli figure $@
 
-$(CHR_SVG) $(V0_SVG) $(MASS_SVG): $(MODULES) | $(DEPS)
+$(CHR_SVG) $(V0_SVG) $(MASS_SVG) $(RAD_SVG): $(MODULES) | $(DEPS)
 	@mkdir -p fig
 	$(PY) -m apool.cli charts $(CHR_SVG)
 
-pdf: $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF)
+pdf: $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF) $(RAD_PDF)
 
 $(FIG_PDF): $(FIG_SVG) | $(DEPS)
 	$(PY) -m apool.cli pdf $(FIG_SVG) $@
 
-$(CHR_PDF) $(V0_PDF) $(MASS_PDF): $(CHR_SVG) $(V0_SVG) $(MASS_SVG) | $(DEPS)
+$(CHR_PDF) $(V0_PDF) $(MASS_PDF) $(RAD_PDF): $(CHR_SVG) $(V0_SVG) $(MASS_SVG) $(RAD_SVG) | $(DEPS)
 	$(PY) -m apool.cli pdf $(CHR_SVG) $(CHR_PDF)
 	$(PY) -m apool.cli pdf $(V0_SVG) $(V0_PDF)
 	$(PY) -m apool.cli pdf $(MASS_SVG) $(MASS_PDF)
+	$(PY) -m apool.cli pdf $(RAD_SVG) $(RAD_PDF)
 
 # --- тесты ---------------------------------------------------------------------
 test: | $(DEPS)
@@ -137,16 +140,16 @@ test: | $(DEPS)
 verify: verify-svg verify-pdf
 
 verify-svg:
-	$(MAKE) --no-print-directory -B $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG)
-	@if git diff --quiet -- $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG); then \
+	$(MAKE) --no-print-directory -B $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG) $(RAD_SVG)
+	@if git diff --quiet -- $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG) $(RAD_SVG); then \
 		echo "verify-svg: SVG совпадают с исходниками"; \
 	else \
 		echo "verify-svg: SVG разъехались с исходниками (см. git diff)"; exit 1; \
 	fi
 
 verify-pdf:
-	$(MAKE) --no-print-directory -B $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF)
-	@if git diff --quiet -- $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF); then \
+	$(MAKE) --no-print-directory -B $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF) $(RAD_PDF)
+	@if git diff --quiet -- $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF) $(RAD_PDF); then \
 		echo "verify-pdf: PDF совпадают с исходниками"; \
 	else \
 		echo "verify-pdf: PDF разъехались (другая libcairo/шрифты или устаревший артефакт)"; exit 1; \
@@ -192,7 +195,7 @@ clean:
 	rm -rf sim/target target
 
 distclean: clean
-	rm -rf $(VENV) $(CAD_VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)
+	rm -rf $(VENV) $(CAD_VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF) $(RAD_SVG) $(RAD_PDF)
 
 help:
 	@grep -E '^#   make' -A0 Makefile | sed 's/^#   //'
