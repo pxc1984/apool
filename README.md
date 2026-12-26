@@ -170,7 +170,8 @@ fig/           артефакты: SVG и PDF двух листов (комми�
 
 Этапы и критерии перехода — [`docs/plan.md`](docs/plan.md). Расчёты, допущения и
 места, где нужна FEA, — [`docs/design.md`](docs/design.md). Смета железа, оснастки и
-времени — [`docs/cost.md`](docs/cost.md).
+времени — [`docs/cost.md`](docs/cost.md). Видео с работающими аналогами каждого
+механизма (Cubli, Gyrover, реактивные маховики, слоу-мо шаров) — [`docs/refs.md`](docs/refs.md).
 
 ## Ограничения
 
