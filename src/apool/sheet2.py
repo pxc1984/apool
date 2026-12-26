@@ -4,13 +4,15 @@
 за ней, ничего не сообщают. Поэтому зависимости рисуются кривыми по 100+
 точкам из той же модели, что и чертёж: меняется параметр — меняется кривая.
 
-Координаты листа — миллиметры, A4 landscape.
+На этом листе только то, что выводится без допущений о тяге: удар по другому
+шару, пятно контакта, порог сцепления и скорость в режиме удержания (последняя
+помечена как гипотетическая горизонтальная ось).
 """
 
 import math
 
 from . import params as P
-from . import control
+from . import control, impact
 from .draw import MM_W, MM_H, FONT, MONO, _t
 
 # поля листа
@@ -21,7 +23,7 @@ ROW = (24.0, 110.0)
 
 
 def _ticks(lo, hi, n=6):
-    """Круглые деления: 1, 2, 2.5, 5, 10 от порядка шага."""
+    """Круглые деления: 1, 2, 5, 10 от порядка шага."""
     raw = (hi - lo) / n
     mag = 10.0 ** math.floor(math.log10(raw))
     step = mag * 10.0
@@ -59,7 +61,6 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
         return y0 + h - (v - ylim[0]) / dy * h
 
     out.append(_t(x0, y0 - 2.8, title, 2.2, "start", "acc", FONT, "bold"))
-    # сетка
     for v in _ticks(ylim[0], ylim[1]):
         out.append(f'<line x1="{x0}" y1="{Y(v):.2f}" x2="{x0+w:.2f}" y2="{Y(v):.2f}" '
                    f'stroke="grid" stroke-width="0.18"/>')
@@ -68,20 +69,16 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
         out.append(f'<line x1="{X(v):.2f}" y1="{y0}" x2="{X(v):.2f}" y2="{y0+h:.2f}" '
                    f'stroke="grid" stroke-width="0.18"/>')
         out.append(_t(X(v), y0 + h + 3.4, _fmt(v), 1.75, "middle", "dim", MONO))
-    # рамка
     out.append(f'<rect x="{x0}" y="{y0}" width="{w}" height="{h}" fill="none" '
                f'stroke="dim" stroke-width="0.3"/>')
-    # подписи осей
     out.append(_t(x0 + w / 2, y0 + h + 8.4, xlab, 1.9, "middle", "fg", FONT))
     out.append(f'<text x="{x0-9.6:.2f}" y="{y0+h/2:.2f}" font-size="1.9" font-family="{FONT}" '
                f'fill="fg" text-anchor="middle" transform="rotate(-90 {x0-9.6:.2f} {y0+h/2:.2f})">'
                f'{ylab}</text>')
-    # горизонтальные опорные линии
     for v, lab in hlines:
         out.append(f'<line x1="{x0}" y1="{Y(v):.2f}" x2="{x0+w:.2f}" y2="{Y(v):.2f}" '
                    f'stroke="acc" stroke-width="0.32" stroke-dasharray="2.2 1.2"/>')
         out.append(_t(x0 + w - 1.0, Y(v) - 1.0, lab, 1.7, "end", "acc", FONT))
-    # кривые
     for lab, pts, style in series:
         d = " ".join(f"{'M' if i == 0 else 'L'} {X(px):.2f} {Y(py):.2f}"
                      for i, (px, py) in enumerate(pts))
@@ -89,12 +86,10 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
         col = "acc" if style.startswith("acc") else "fg"
         out.append(f'<path d="{d}" fill="none" stroke="{col}" stroke-width="0.55" '
                    f'stroke-linejoin="round"{dash}/>')
-    # точки-маркеры
     for px, py, lab in dots:
         out.append(f'<circle cx="{X(px):.2f}" cy="{Y(py):.2f}" r="1.1" fill="fg"/>')
         if lab:
             out.append(_t(X(px) + 2.4, Y(py) - 1.6, lab, 1.75, "start", "fg", MONO, "bold"))
-    # легенда сверху справа внутри поля: на подложке, чтобы кривые не читались сквозь
     lw = max(6.2 + len(lab) * 0.95 for lab, _, _ in series)
     lx = (x0 + w - 2.2 - lw) if legend == "tr" else (x0 + 2.6)
     out.append(f'<rect x="{lx-1.6:.2f}" y="{y0+1.2:.2f}" width="{lw+2.6:.2f}" '
@@ -111,58 +106,58 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
 
 
 def _p1():
-    """Поправка курса: сколько сантиметров промаха снимает один импульс."""
-    xs = [0.2 + i * (1.4 / 139.0) for i in range(140)]
-    s10 = [(x, control.lateral_capacity(x, 1.0) * 100.0) for x in xs]
-    s15 = [(x, control.lateral_capacity(x, 1.5) * 100.0) for x in xs]
-    dots = [(P.NOMINAL_ROLL, control.lateral_capacity(P.NOMINAL_ROLL, 1.0) * 100.0,
-             f"{control.lateral_capacity(P.NOMINAL_ROLL, 1.0)*100:.0f} см")]
-    return plot(COL[0], ROW[0], PW, PH,
-                "1. ПОПРАВКА КУРСА: чем медленнее кат, тем больше рычаг",
-                "скорость ката, м/с", "поправка, см",
-                [("осталось 1.0 м", s10, "fg"), ("осталось 1.5 м", s15, "fg-dash")],
-                (0.2, 1.6), (0, 35), dots=dots)
-
-
-def _p2():
-    """Доступное Δv: до 1 м/с ограничено маховиком, выше — гироскопией."""
-    xs = [0.3 + i * (1.7 / 129.0) for i in range(130)]
-    cur = [(x, control.dv_friction_limited(x) * 1000.0) for x in xs]
-    return plot(COL[1], ROW[0], PW, PH,
-                "2. ЗА ОДИН СБРОС: 40 мм/с от маховика, выше 1 м/с режет сцепление",
-                "скорость ката, м/с", "Δv за импульс, мм/с",
-                [("доступное Δv", cur, "fg")],
-                (0.3, 2.0), (0, 45),
-                hlines=[(control.max_delta_v() * 1000.0, "бюджет маховика")])
-
-
-def _p3():
-    """Радиус поворота: рулится только на малой скорости."""
-    xs = [0.10 + i * (0.50 / 99.0) for i in range(100)]
-    two = [(x, control.turn_radius(x, 2)) for x in xs]
-    one = [(x, control.turn_radius(x, 1)) for x in xs]
-    return plot(COL[0], ROW[1], PW, PH,
-                "3. РУЛЬ: радиус поворота, шар на клавишах",
-                "скорость ката, м/с", "радиус, м",
-                [("две оси", two, "fg"), ("одна ось", one, "fg-dash")],
-                (0.1, 0.6), (0, 3.2), legend="tl")
-
-
-def _p4():
-    """Удар по другому шару: сколько проедет поражённый."""
+    """Удар по другому шару: сколько проедет поражённый. COR 0.78 [дано]."""
     xs = [0.1 + i * (1.1 / 109.0) for i in range(110)]
     cur = [(x, control.struck_travel(x)) for x in xs]
-    return plot(COL[1], ROW[1], PW, PH,
-                "4. ШАР ДОЕХАЛ И УДАРИЛ: насколько уедет поражённый шар",
+    return plot(COL[0], ROW[0], PW, PH,
+                "1. ШАР ДОЕХАЛ И УДАРИЛ: путь поражённого при COR 0.78",
                 "скорость ведущего шара, м/с", "проедет, м",
                 [("поражённый шар", cur, "fg")],
                 (0.1, 1.2), (0, 5.0),
                 hlines=[(2.54, "длина стола 2.54 м")])
 
 
+def _p2():
+    """Пятно контакта шар-шар по пиковой силе: на разбое оно со стенкой."""
+    xs = [0.5 + i * (7.5 / 149.0) for i in range(150)]
+    cur = [(x, 2.0 * impact.hertz(x, impact.contact_time(x))[1] * 1000.0) for x in xs]
+    return plot(COL[1], ROW[0], PW, PH,
+                "2. ПЯТНО КОНТАКТА НА УДАРЕ (пик Герца): растёт как v^0.4",
+                "скорость удара, м/с", "диаметр пятна, мм",
+                [("шар-шар, 2a", cur, "fg")],
+                (0.5, 8.0), (0, 9.0),
+                hlines=[(P.WALL, "стенка 7.5 мм")])
+
+
+def _p3():
+    """Режим удержания: скорость шара от оборотов маховика (гипотетическая ось Y)."""
+    xs = [i * 1500.0 / 149.0 for i in range(150)]
+    cur = [(x, abs(control.hold_roll_speed(x)) * 1000.0) for x in xs]
+    return plot(COL[0], ROW[1], PW, PH,
+                "3. РЕЖИМ УДЕРЖАНИЯ (ось поперёк кату): v линейно по оборотам",
+                "обороты маховика, об/мин", "скорость шара, мм/с",
+                [("v при удержании", cur, "fg")],
+                (0, 1500), (0, 105.0),
+                dots=[(P.OMEGA_CLEAN_RPM, abs(control.hold_roll_speed()) * 1000.0,
+                       f"{abs(control.hold_roll_speed())*1000:.0f} мм/с")])
+
+
+def _p4():
+    """Порог сцепления против момента трения: порог выше в (I+m r²)/(m r²) раз."""
+    mus = [0.05 + i * (0.35 / 149.0) for i in range(150)]
+    slip = [(m, m * P.G * (control.ball_inertia() + (P.BALL_M / 1000.0) * control.outer_r() ** 2)
+             / control.outer_r() * 1000.0) for m in mus]
+    fric = [(m, m * (P.BALL_M / 1000.0) * P.G * control.outer_r() * 1000.0) for m in mus]
+    return plot(COL[1], ROW[1], PW, PH,
+                "4. ДВА РАЗНЫХ ПОРОГА: срыв в скольжение выше трения в 1/(1−КПД) раз",
+                "коэффициент трения μ", "момент, мН·м",
+                [("срыв (I+m·r²)/r", slip, "fg"), ("трение μ·m·g·r", fric, "fg-dash")],
+                (0.05, 0.40), (0, 30.0), legend="tl")
+
+
 def header():
     out = [_t(8.0, HEAD_Y, "APOOL — РАСЧЁТНЫЕ ХАРАКТЕРИСТИКИ", 3.0, "start", "fg", FONT, "bold"),
-           _t(MM_W - 8.0, HEAD_Y, f"лист 2/2   ·   ревизия {P.REV}   ·   {P.DATE}   ·   "
+           _t(MM_W - 8.0, HEAD_Y, f"лист 2/3   ·   ревизия {P.REV}   ·   {P.DATE}   ·   "
                                   f"модель: params.py", 1.9, "end", "dim", MONO),
            f'<line x1="8" y1="15" x2="{MM_W-8}" y2="15" stroke="fg" stroke-width="0.4"/>']
     return "".join(out)
@@ -170,11 +165,11 @@ def header():
 
 def notes():
     lines = [
-        ("Модельная оценка, стенд не проверял: сцепление с сукном (μ = %.2f) и замедление качения "
-         "%.2f м/с² — измеряются на первом прототипе, дальше модель калибруется по IMU."
+        ("Модельная оценка, стенд не проверял: μ = %.2f и замедление качения %.2f м/с² — "
+         "измеряются на первом прототипе, дальше модель калибруется по IMU."
          % (P.MU_CLOTH, P.ROLL_DECEL)),
-        ("Внутренняя механика не толкает шар: центр масс не сдвинуть. Работает только момент → "
-         "трение о сукно → кат, поэтому все кривые выходят из одного бюджета момента."),
+        ("Панель 3 — гипотетическая горизонтальная ось, поперечная кату. На нынешней оси Z "
+         "скорость пятна от вращения равна нулю, тяги нет; полный цикл раскрутка→сброс даёт ноль."),
         ("Все точки считаются из тех же параметров, что и чертёж: make fig пересобирает лист "
          "при любом изменении в params.py, расхождение ловится make verify."),
     ]

@@ -63,24 +63,25 @@ def section():
         s.append(f'<line x1="{CX+sg*R_VOID:.2f}" y1="{CY}" x2="{CX+sg*R_OUT:.2f}" y2="{CY}" '
                  f'stroke="acc" stroke-width="0.55" stroke-dasharray="1.6 0.7"/>')
 
-    # тоннель Ti + W-стержень внутри
+    # тоннель Ti: стенка из OD/ID, полый (стержень не нужен на сжатие)
+    wall = (P.TUBE_OD - P.TUBE_ID) / 2.0
     for sg in (-1, 1):
-        x0 = CX + sg * P.TUBE_OD / 2
-        s.append(f'<rect x="{min(x0, x0-sg*0.7):.2f}" y="{CY-P.TUBE_LEN/2:.2f}" width="0.7" '
+        x0 = CX + sg * (P.TUBE_ID / 2)
+        s.append(f'<rect x="{min(x0, x0+sg*wall):.2f}" y="{CY-P.TUBE_LEN/2:.2f}" width="{wall:.2f}" '
                  f'height="{P.TUBE_LEN}" fill="url(#hatch2)" stroke="fg" stroke-width="0.22"/>')
-    s.append(f'<rect x="{CX-2.85:.2f}" y="{CY-14:.2f}" width="5.7" height="28" fill="url(#hatch3)" '
-             f'stroke="acc" stroke-width="0.2" stroke-opacity="0.8"/>')
 
-    # ротор: 2 диска + магниты (диск |z| = 2.7..4.7, магниты |z| = 0.7..2.7)
+    # ротор: 2 диска + магниты, осевые координаты из LAYOUT
+    z0 = P.LAYOUT["rotor_z0"]
+    z_disk0, z_disk1 = z0 + P.MAG_DZ, z0 + P.MAG_DZ + P.ROTOR_T
     ring_w = P.ROTOR_OD / 2 - P.ROTOR_ID / 2
     for sg in (-1, 1):
         x0 = CX + P.ROTOR_ID / 2 if sg > 0 else CX - P.ROTOR_OD / 2
-        y_disk = min(CY - sg * 4.7, CY - sg * 2.7)
+        y_disk = min(CY - sg * z_disk1, CY - sg * z_disk0)
         s.append(f'<rect x="{x0:.2f}" y="{y_disk:.2f}" width="{ring_w:.2f}" '
                  f'height="{P.ROTOR_T}" fill="url(#hatch)" stroke="fg" stroke-width="0.24"/>')
-        y_mag = min(CY - sg * 2.7, CY - sg * 0.7)
+        y_mag = min(CY - sg * z_disk0, CY - sg * z0)
         s.append(f'<rect x="{x0:.2f}" y="{y_mag:.2f}" width="{ring_w:.2f}" '
-                 f'height="{P.MAG_DY}" fill="acc" fill-opacity="0.45" stroke="acc" stroke-width="0.18"/>')
+                 f'height="{P.MAG_DZ}" fill="acc" fill-opacity="0.45" stroke="acc" stroke-width="0.18"/>')
     # статор
     s.append(f'<rect x="{CX-P.STATOR_OD/2:.2f}" y="{CY-P.STATOR_T/2:.2f}" '
              f'width="{P.STATOR_OD}" height="{P.STATOR_T}" fill="acc" fill-opacity="0.8"/>')
@@ -93,22 +94,25 @@ def section():
     # ячейки батарей (кольцевые, симметрично)
     for sg in (-1, 1):
         w = P.CELL_R1 - P.CELL_R0
+        z0 = P.LAYOUT["cell_z0"]
         s.append(f'<rect x="{CX+sg*P.CELL_R0 if sg>0 else CX-P.CELL_R1:.2f}" '
-                 f'y="{min(CY-sg*11.5, CY-sg*8):.2f}" width="{w}" height="3.5" fill="#ededed" '
-                 f'stroke="fg" stroke-width="0.25"/>')
+                 f'y="{min(CY-sg*(z0+P.LAYOUT["cell_h"]), CY-sg*z0):.2f}" width="{w}" '
+                 f'height="{P.LAYOUT["cell_h"]}" fill="#ededed" stroke="fg" stroke-width="0.25"/>')
 
     # Qi-катушка в стенке
-    s.append(f'<rect x="{CX-13:.2f}" y="{CY-23:.2f}" width="26" height="1.6" fill="none" '
+    qi_z, qi_h, qi_w = P.LAYOUT["qi_z"], P.LAYOUT["qi_h"], P.LAYOUT["qi_w"]
+    s.append(f'<rect x="{CX-qi_w/2:.2f}" y="{CY-qi_z:.2f}" width="{qi_w}" height="{qi_h}" fill="none" '
              f'stroke="acc" stroke-width="0.3"/>')
     for i in range(9):
-        x = CX - 13 + i * 3.25
-        s.append(f'<line x1="{x:.2f}" y1="{CY-23:.2f}" x2="{x:.2f}" y2="{CY-21.4:.2f}" '
+        x = CX - qi_w / 2 + i * qi_w / 8.0
+        s.append(f'<line x1="{x:.2f}" y1="{CY-qi_z:.2f}" x2="{x:.2f}" y2="{CY-qi_z+qi_h:.2f}" '
                  f'stroke="acc" stroke-width="0.16"/>')
 
     # балласт-фланец у экватора
+    ri, ro = P.LAYOUT["ballast_r_in"], P.LAYOUT["ballast_r_out"]
     for sg in (-1, 1):
-        x0 = CX + sg * 25 if sg > 0 else CX - 27
-        s.append(f'<rect x="{x0:.2f}" y="{CY-1.6:.2f}" width="2" height="3.2" fill="url(#hatch3)" '
+        x0 = CX + sg * ri if sg > 0 else CX - ro
+        s.append(f'<rect x="{x0:.2f}" y="{CY-1.6:.2f}" width="{ro-ri}" height="3.2" fill="url(#hatch3)" '
                  f'stroke="acc" stroke-width="0.2" stroke-opacity="0.9"/>')
 
     # размер наружного диаметра
@@ -218,11 +222,11 @@ def facts():
     v, f, a, p0, gg, fr = impact.table()[0]
     rows = [
         ("удар %.0f м/с: сила / перегрузка" % v, f"{f/1000:.1f} кН / {gg:.0f} g"),
-        ("пятно контакта на разбое", f"&#216;{2*a:.1f} мм, {p0:.0f} МПа"),
+        ("пятно контакта на разбое", f"&#216;{a:.1f} мм, {p0:.0f} МПа"),
         ("на подшипник ротора (19 г)", f"{fr:.0f} Н"),
         ("маховик: чистый / грязный режим", f"{P.OMEGA_CLEAN_RPM} / {P.OMEGA_BURST_RPM} об/мин"),
-        ("предел Δv за импульс", f"{control.max_delta_v():.2f} / {control.max_delta_v(control.omega_burst()):.2f} м/с"),
-        ("само-гашение (полный стоп)", f"до {control.stop_speed():.2f} м/с"),
+        ("Δv при полном L маховика", f"{control.max_delta_v()*1000:.1f} мм/с (удержание)"),
+        ("цикл раскрутка → сброс", f"Δv = {control.cycle_net_delta_v()*1000:.1f} мм/с"),
     ]
     return _table(6.0, 160.0, 184.0, [("опорная величина", 0.62, "start"), ("значение", 0.38, "end")],
                   rows, row_h=4.1, head_h=4.4, size=1.95,
@@ -236,11 +240,11 @@ def pointer():
 
 def notes():
     lines = [
-        "1. Внутренняя механика не толкает шар: центр масс не сдвинуть. Управление — только моментом, кат получается из спина через трение о сукно.",
-        "2. Порог трения сукна %.1f мН·м: раскрутка ниже порога не двигает шар, сброс выше — срывает в кат." % (control.friction_torque() * 1000),
+        "1. Внутренняя механика не толкает шар: центр масс не сдвинуть. На оси Z, проходящей через пятно контакта, скорость пятна от вращения равна нулю — тяги нет.",
+        "2. Момент импульса сборки относительно пятна сохраняется: цикл «раскрутка → сброс» даёт Δv = 0. Сброс — тормоз; тяга только в режиме удержания и только на горизонтальной оси.",
         "3. Импульс 2-6 мс: за более длинный шар успевает провернуться и импульс размазывается в дугу.",
         "4. Тоннель Ti — силовой путь удара полюс-полюс; W-кольца у экватора одновременно служат фланцем шва и держат момент инерции.",
-        "5. Заряд индуктивный (Qi) через стенку: разъёмов на поверхности нет, шар неотличим на ощупь и на вес.",
+        "5. Заряд индуктивный (Qi) через стенку: разъёмов на поверхности нет — решение удобства, не физики (см. docs/decision.md).",
     ]
     out = [_t(6.0, 132.5, "ПРИНЦИПИАЛЬНЫЕ РЕШЕНИЯ", 2.2, "start", "acc", FONT, "bold")]
     for i, l in enumerate(lines):
@@ -251,16 +255,15 @@ def notes():
 def summary_table():
     """Панель сходимости: чем конструкция проверена, кроме веры."""
     rows = [
-        ("момент инерции", f"{ball.inertia_ratio()*100:.0f}% от сплошного шара"),
+        ("момент инерции", f"{ball.inertia_ratio()*100:.1f}% от сплошного шара"),
         ("масса / диаметр", f"{P.BALL_M:.1f} г / {P.BALL_D:.2f} мм"),
-        ("поправка при 1 м/с", f"{control.lateral_capacity(1.0, 1.0)*100:.0f} см на 1 м пути"),
-        ("поправка при 0.5 м/с", f"{control.lateral_capacity(0.5, 1.0)*100:.0f} см на 1 м пути"),
-        ("дальность при 1 м/с", f"+{abs(control.range_change(1.0, control.max_delta_v()))*100:.0f} / "
-                               f"-{abs(control.range_change(1.0, -control.max_delta_v()))*100:.0f} см"),
-        ("порог трения сукна", f"{control.friction_torque()*1000:.1f} мН·м"),
-        ("чистый режим маховика", f"{P.OMEGA_CLEAN_RPM} об/мин"),
+        ("тяга на оси Z (сейчас)", "0: ось через пятно контакта"),
+        ("Δv при полном L маховика", f"{control.max_delta_v()*1000:.1f} мм/с (удержание)"),
+        ("порог срыва в скольжение", f"{control.no_slip_torque()*1000:.1f} мН·м"),
+        ("момент трения о сукно", f"{control.friction_torque()*1000:.1f} мН·м"),
+        ("чистый режим маховика", f"{P.OMEGA_CLEAN_RPM} об/мин [дано]"),
         ("раскрутка до него", f"{control.windup_time(P.OMEGA_CLEAN_RPM)*1000:.0f} мс"),
-        ("энергия цикла", f"{control.pulse_energy_j(0.005)*1000:.2f} мДж"),
+        ("энергия маховика", f"{control.wheel_energy_j()*1000:.2f} мДж"),
         ("оборот шара при 1 м/с", f"{control.revolution_period(1.0)*1000:.0f} мс"),
     ]
     return _table(192.0, 82.0, 97.0, [("", 0.52, "start"), ("", 0.48, "end")],
