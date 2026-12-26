@@ -1,6 +1,8 @@
 mod exp;
 mod hinge;
 mod impact;
+mod radial;
+mod radial_params;
 mod report;
 mod sim;
 
@@ -18,6 +20,9 @@ fn main() {
         "hinge" => {
             exp::hinge();
         }
+        "radial" => {
+            exp::radial();
+        }
 
         "all" => {
             exp::roll();
@@ -26,13 +31,14 @@ fn main() {
             let rail = exp::oneaxis();
             exp::contact();
             let hinge = exp::hinge();
-            // The owner table is composed from both sweeps in one place, so no
+            let radial = exp::radial();
+            // The owner table is composed from all sweeps in one place, so no
             // number in it can be typed by hand.
-            exp::verdict(&rail, &hinge);
+            exp::verdict(&rail, &hinge, &radial);
         }
         _ => {
             eprintln!(
-                "usage: cargo run --release -- <roll|steer|pot|oneaxis|contact|hinge|all>"
+                "usage: cargo run --release -- <roll|steer|pot|oneaxis|contact|hinge|radial|all>"
             );
             std::process::exit(2);
         }
