@@ -44,31 +44,47 @@ class DocsNumbersTest(unittest.TestCase):
     def test_mass_numbers_are_in_readme_and_design(self):
         readme = read("README.md")
         design = read("docs/design.md")
-        dmax = mass.max_offset_mm()
         checks = {
             readme: [
-                f"{dmax:.1f} мм",
-                f"{mass.torque_nm()*1000:.2f} мН·м",
-                f"{mass.accel_mps2():.2f} м/с²",
-                f"{mass.inertia_ratio(axis='iso'):.3f}",
-                f"{mass.inertia_ratio(d_mm=dmax, axis='perp'):.3f}",
-                f"{mass.correction_mm_per_m(1.0):.0f}",
-                f"{mass.correction_mm_per_m(1.0, axis_factor=0.5):.0f}",
-                f"{mass.correction_mm_per_m(1.0, axis_factor=3.141592653589793/4):.0f}",
-                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),
-                "$60",
+                f"{mass.max_offset_mm():.1f} мм",                       # 10.0
+                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 3.94
+                f"{mass.accel_mps2():.2f} м/с²",                        # 0.57
+                f"{mass.inertia_ratio('iso'):.3f}",                     # 0.418
+                f"{mass.curvature_m():.2f} м",                          # 1.75
+                f"{mass.correction_mm_per_m(1.0):.0f} мм",              # 286
+                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 10 769
+                f"{mass.v_min_mps():.3f} м/с",                          # 0.013
+                f"{mass.com_offset_mm():.3f} мм",                       # 0.006
+                f"{mass.standby_hours():.1f} ч",                        # 2.5
+                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.33
+                f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
+                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 124
+                "$51",
             ],
             design: [
                 f"{mass.energy_per_correction_j()*1000:.0f} мДж",
-                f"{mass.residual_limit_d_mm():.2f} мм",
-                f"{mass.slip_ceiling():.2f} м/с²",
-                f"{mass.geometry_table()[-1]['a_real']:.2f} м/с²",
+                f"{mass.unbalance_gmm():.1f} г·мм",                     # 5.5
+                f"{mass.slip_ceiling():.2f} м/с²",                      # 1.96
+                f"{mass.flip_kinematics()[0]*1000:.0f} мс",             # 91
+                f"{mass.motor_stall_current_a():.2f} А",                # 0.78
+                f"{mass.motor_r_ohm():.2f} Ом",                         # 7.65
+                f"{mass.trim_mass_g():.2f}",                            # 0.23
+                f"{mass.closure_error():+.2f}".replace("-", "−"),       # +0.02
+                f"{mass.load_envelope_mm():.2f}",                       # 21.87
             ],
         }
         for doc, values in checks.items():
             for value in values:
                 with self.subTest(value=value):
                     self.assertIn(value, doc)
+
+    def test_cost_has_labor_and_total(self):
+        doc = read("docs/cost.md")
+        self.assertIn("$51", doc)
+        self.assertIn("$251", doc)
+        self.assertIn("$351", doc)
+        self.assertIn("$50", doc)          # ставка в разделе «Труд»
+        self.assertNotIn("труд не считается", doc)
 
     def test_v0_numbers_are_in_docs(self):
         doc = read("docs/design.md")
@@ -80,7 +96,8 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        block = doc.split("## BOM на один шар")[1].split("## Что выброшено")[0]
+        # только блок BOM: до следующего заголовок второго уровня (там уже труд и история)
+        block = doc.split("## BOM на один шар")[1].split("\n## ")[0]
         amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
         # в блоке итог тоже с $, поэтому сумма строк = итог - он же
         total = max(amounts)
@@ -89,9 +106,9 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_n_ball_totals_are_consistent(self):
         doc = read("docs/cost.md")
-        one = int(re.search(r"1 шар, вариант 4 \| \$(\d+)", doc).group(1))
-        two = int(re.search(r"2 шара, вариант 4 \| \$(\d+)", doc).group(1))
-        three = int(re.search(r"3 шара, вариант 4 \| \$(\d+)", doc).group(1))
+        one = int(re.search(r"1 шар, вариант 4\.1 \| \$(\d+)", doc).group(1))
+        two = int(re.search(r"2 шара, вариант 4\.1 \| \$(\d+)", doc).group(1))
+        three = int(re.search(r"3 шара, вариант 4\.1 \| \$(\d+)", doc).group(1))
         self.assertEqual(two, 2 * one)
         self.assertEqual(three, 3 * one)
 
@@ -100,10 +117,13 @@ class DocsNumbersTest(unittest.TestCase):
         text = "\n".join(read(n) for n in
                          ("README.md", "docs/chain.md", "docs/design.md",
                           "docs/cost.md", "docs/decision.md", "docs/plan.md"))
-        history = ("итерации 01", "первой редакции", "было", "отозван", "удалён")
+        history = ("итерации 01", "итерации 02", "итерации 03", "первой редакции",
+                   "было", "отозван", "удалён")
         for stale in ("98.5%", "$290", "$1200", "24 проводника", "13.9 мН·м/А",
                       "45.6 мДж", "3.78 В", "0.424 мм", "1.63 м/с", "0.83 с",
-                      "1628 мм", "Ø2.7 мм", "4.70 В"):
+                      "1628 мм", "Ø2.7 мм", "4.70 В",
+                      # числа итерации 03, которые ревью признало ошибками
+                      "65 350", "65350", "0.92 м/с²", "64 мм/м", "82 мм/м"):
             with self.subTest(stale=stale):
                 for para in text.split("\n\n"):
                     if stale not in para:
