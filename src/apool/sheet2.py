@@ -17,9 +17,9 @@ from .draw import MM_W, MM_H, FONT, MONO, _t
 
 # поля листа
 HEAD_Y = 12.0
-PW, PH = 126.0, 68.0
+PW, PH = 126.0, 50.0
 COL = (20.0, 160.0)
-ROW = (24.0, 110.0)
+ROW = (24.0, 92.0)
 
 
 def _ticks(lo, hi, n=6):
@@ -139,7 +139,7 @@ def _p3():
                 [("v при удержании", cur, "fg")],
                 (0, 1500), (0, 105.0),
                 dots=[(P.OMEGA_CLEAN_RPM, abs(control.hold_roll_speed()) * 1000.0,
-                       f"{abs(control.hold_roll_speed())*1000:.0f} мм/с")])
+                       f"{abs(control.hold_roll_speed())*1000:.1f} мм/с")])
 
 
 def _p4():
@@ -155,6 +155,24 @@ def _p4():
                 (0.05, 0.40), (0, 30.0), legend="tl")
 
 
+def _p5():
+    """Гиромомент на оси Z при кате: доля сцепления μ·m·g по скорости."""
+    xs = [i * 2.0 / 149.0 for i in range(150)]
+    cur = [(x, control.gyro_slip_fraction(x) * 100.0) for x in xs if x > 1e-6]
+    v_hold = abs(control.hold_roll_speed())
+    return plot(20.0, 158.0, 266.0, 22.0,
+                "5. ГИРОМОМЕНТ НА ОСИ Z ПРИ КАТЕ: 99% СЦЕПЛЕНИЯ УЖЕ НА 1 м/с",
+                "скорость качения, м/с", "доля μ·m·g, %",
+                [("|Ω×L| / (μ·m·g·R)", cur, "fg")],
+                (0.0, 2.0), (0, 200.0),
+                hlines=[(100.0, "предел чистого качения")],
+                dots=[(1.0, control.gyro_slip_fraction(1.0) * 100.0,
+                       f"{control.gyro_slip_fraction(1.0)*100:.0f}% на 1 м/с"),
+                      (v_hold, control.gyro_slip_fraction(v_hold) * 100.0,
+                       f"{control.gyro_slip_fraction(v_hold)*100:.1f}% удержание")],
+                legend="tl")
+
+
 def header():
     out = [_t(8.0, HEAD_Y, "APOOL — РАСЧЁТНЫЕ ХАРАКТЕРИСТИКИ", 3.0, "start", "fg", FONT, "bold"),
            _t(MM_W - 8.0, HEAD_Y, f"лист 2/3   ·   ревизия {P.REV}   ·   {P.DATE}   ·   "
@@ -168,8 +186,9 @@ def notes():
         ("Модельная оценка, стенд не проверял: μ = %.2f и замедление качения %.2f м/с² — "
          "измеряются на первом прототипе, дальше модель калибруется по IMU."
          % (P.MU_CLOTH, P.ROLL_DECEL)),
-        ("Панель 3 — гипотетическая горизонтальная ось, поперечная кату. На нынешней оси Z "
-         "скорость пятна от вращения равна нулю, тяги нет; полный цикл раскрутка→сброс даёт ноль."),
+        ("Панели 3 и 5 — про разные оси: 3 — гипотетическая горизонтальная ось (тяга есть), "
+         "5 — нынешняя Z, где статической тяги нет, но при кате ось наклоняется и гиромомент "
+         "съедает сцепление уже на 1 м/с."),
         ("Все точки считаются из тех же параметров, что и чертёж: make fig пересобирает лист "
          "при любом изменении в params.py, расхождение ловится make verify."),
     ]
@@ -186,7 +205,7 @@ def sheet():
 <rect x="6" y="6" width="{MM_W-12}" height="{MM_H-12}" fill="none" stroke="dim" stroke-width="0.2"/>
 '''
     body = header()
-    for fn in (_p1, _p2, _p3, _p4):
+    for fn in (_p1, _p2, _p3, _p4, _p5):
         body += fn()
     body += notes()
     svg = head + body + "</svg>"
