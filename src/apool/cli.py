@@ -13,7 +13,7 @@ import math
 import sys
 
 from . import params as P
-from . import ball, control, drive, impact, mass, vision, v0
+from . import ball, control, drive, impact, mass, radial, vision, v0
 
 
 def fmt_row(cols, widths):
@@ -24,12 +24,13 @@ def report():
     out = []
     add = out.append
 
-    add(f"APOOL {P.REV} / {P.DATE} — вариант 4.1: груз на диске, два артикула\n")
+    add(f"APOOL {P.REV} / {P.DATE} — вариант 4.1: груз на диске, три артикула "
+        f"(+ радиальный ход, итерация 12)\n")
 
     add("АРТИКУЛЫ (R и M — входы модели, итерация 05)")
     add(f"  {'артикул':24} {'Ø, мм':>6} {'M, г':>6} {'осей':>5} {'a на ось':>9} "
         f"{'a сумма':>8} {'I/mr²':>7} {'e без груза':>11} {'v_min без груза':>15}")
-    for s in (P.POOL57, P.PYR68):
+    for s in (P.POOL57, P.PYR68, P.PYR68_RADIAL):
         r = mass.article_row(s)
         add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
             f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
@@ -148,7 +149,7 @@ def report():
         f"{mass.offset_tolerance_mm(act)[1]:.2f}] мм")
     add("")
     add("  ГЕОМЕТРИЯ СБОРКИ (габариты деталей, а не только массы)")
-    for s in (P.PYR68, P.PYR68_2AX, P.POOL57):
+    for s in (P.PYR68, P.PYR68_2AX, P.POOL57, P.PYR68_RADIAL):
         L = mass.layout(s)
         add(f"    {s.key:<12} деталей {len(mass.shapes(s)):>2}, собирается: "
             f"{'да' if L.assembles else 'НЕТ'}  (пересечений разных тел "
@@ -163,6 +164,45 @@ def report():
     for name, m_kg, c in mass.inertia_parts(act):
         add(f"    {name:<32} {m_kg*1000:>6.2f} г × {c:.3f}")
     add(f"    итого {mass.inertia_ratio(act, 'iso'):.3f} ")
+    add("")
+
+    rad = P.PYR68_RADIAL
+    add("РАДИАЛЬНЫЙ ХОД ГРУЗА — артикул pyr68_radial (итерация 12)")
+    add(f"  груз-ползун Ø{rad.load_d_mm:.1f}×{rad.load_len_mm:.2f} мм на направляющей "
+        f"через центр; ход {rad.stroke_mm:.2f} мм; привод: {rad.drive}")
+    for k, v in mass.summary(rad):
+        add(f"  {k:<26} {v}")
+    add("")
+    add("  достижимые состояния (все четыре честно, втягивание — есть):")
+    add(f"  {'состояние':<38} {'e, мм':>7} {'v_min, м/с':>11}")
+    for lab, e_mm, v_min in mass.com_offset_states(rad):
+        add(f"  {lab:<38} {e_mm:>7.3f} {v_min:>11.3f}")
+    add("")
+    add("  мёртвая зона кинематики (перебор 3601 направления, не формула):")
+    add(f"  доля тяги = |cos φ|, требуется {mass.thrust_gain_required(rad):.3f} "
+        f"(b={mass.far_offset_mm(rad):.1f} мм / {mass.SIM_ALONG_AXIS_MM:.2f} мм)")
+    add(f"  мёртвая зона ±{mass.dead_zone_deg(rad):.2f}°, покрытие "
+        f"{mass.pose_coverage(rad)*100:.1f}% направлений")
+    add(f"  предел скорости: потолок {mass.speed_ceiling_mps(rad):.2f} м/с, "
+        f"рабочая оценка {mass.speed_estimate_mps(rad):.2f} м/с")
+    add("")
+    add("  привод: кандидаты и почему отпали (числа модели):")
+    add(f"  {'механизм':<24} {'время':>8} {'сила':>7} {'масса':>6} {'цена':>5}  вердикт")
+    for row in radial.candidates(rad):
+        add(f"  {row['name']:<24} {row['time_ms']:>6.0f} мс {row['force_n']:>5.1f} Н "
+            f"{row['mass_g']:>5.1f} г {row['price']:>5.0f}  {row['verdict']}")
+    add("")
+    add("  бюджет батареи (только радиальный привод):")
+    for k, v in radial.battery_rows(rad):
+        add(f"  {k:<26} {v}")
+    add("")
+    add("  радиальный против шарнира pyr68:")
+    add(f"  {'что':<26} {'радиальный':>12} {'шарнир':>12}")
+    for k, a, b in radial.compare_to_hinge(rad):
+        if isinstance(a, float) and a < 10.0:
+            add(f"  {k:<26} {a:>12.3f} {b:>12.3f}")
+        else:
+            add(f"  {k:<26} {a:>12.1f} {b:>12.1f}")
     add("")
 
     add("МАХОВИК (отозвано 2026-12-26, tag flywheel-v0; числа остаются для истории)")
@@ -362,16 +402,19 @@ def main(argv):
         print(f"SVG: {path}")
         return 0
     if cmd == "charts":
-        from . import sheet2, sheet3, sheet4
+        from . import sheet2, sheet3, sheet4, sheet5
         path = rest[0] if rest else "fig/apool-charts.svg"
         v0_path = path.replace("charts", "v0") if "charts" in path else "fig/apool-v0.svg"
         mass_path = path.replace("charts", "mass") if "charts" in path else "fig/apool-mass.svg"
+        rad_path = path.replace("charts", "radial") if "charts" in path else "fig/apool-radial.svg"
         sheet2.write(path)
         sheet3.write(v0_path)
         sheet4.write(mass_path)
+        sheet5.write(rad_path)
         print(f"SVG: {path}")
         print(f"SVG: {v0_path}")
         print(f"SVG: {mass_path}")
+        print(f"SVG: {rad_path}")
         return 0
     if cmd == "pdf":
         src, dst = rest[0], rest[1]
