@@ -462,7 +462,7 @@ def com_shift_mm(spec=None):
     # У 2-DOF шарнира диска-носителя нет: груз висит на оси возвышения прямо в
     # экваториальной плоскости, поэтому осевого сдвига от посадки не остаётся.
     # Остаточный осевой разбаланс считает mass.unbalance_vector_gmm (Uz).
-    carriers = [x for x in _load_bodies(s) if x.slug.startswith("carrier")]
+    carriers = [x for x in _load_bodies(s) if x.slug == "carrier"]
     if not carriers:
         return 0.0
     b = carriers[0]

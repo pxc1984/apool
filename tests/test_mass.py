@@ -75,7 +75,8 @@ class BudgetTest(unittest.TestCase):
         for s in BOTH:
             rows = {r[1]: r[2] for r in mass.mass_budget(s)}
             self.assertTrue(any("кольцо" in k for k in rows))
-            self.assertEqual([v for k, v in rows.items() if "кольцо" in k][0], mass.ring_g(s))
+            ring_rows = [v for k, v in rows.items() if k.startswith("кольцо Pb")]
+            self.assertEqual(ring_rows, [mass.ring_g(s)])
             self.assertNotIn("остаток", " ".join(rows))
 
     def test_density_is_physical(self):
@@ -161,7 +162,7 @@ class Balance3DTest(unittest.TestCase):
         fixed = mass.com_offset_states(P.PYR68)
         self.assertEqual([row[0] for row in fixed],
                          ["фиксированное плечо", "застрял на фиксированном плече"])
-        self.assertAlmostEqual(fixed[0][1], 2.787, places=2)
+        self.assertAlmostEqual(fixed[0][1], 2.937, places=2)
         self.assertAlmostEqual(fixed[1][1], fixed[0][1], places=9)
 
         radial = P.PYR68.__class__(**{
@@ -171,7 +172,7 @@ class Balance3DTest(unittest.TestCase):
             "груз втянут к центру", "половина радиального хода",
             "полный радиальный ход", "застрял на полном ходе"])
         self.assertAlmostEqual(states[0][1], mass.com_offset_mm(radial), places=9)
-        self.assertAlmostEqual(states[2][1], 2.787, places=2)
+        self.assertAlmostEqual(states[2][1], 2.937, places=2)
 
     def test_e_is_not_a_constant(self):
         """Главный блокер it4: e = |U|/M, а не допуск/M. Два артикула — разный e."""
@@ -181,18 +182,24 @@ class Balance3DTest(unittest.TestCase):
             self.assertNotAlmostEqual(mass.com_offset_mm(s), 1.0 / s.M_g, places=3)
 
     def test_e_moves_when_a_part_shifts(self):
-        """Сдвиг ЛЮБОЙ детали на 3 мм обязан изменить e (инъекция 3D)."""
+        """Сдвиг ЛЮБОЙ детали на 3 мм обязан войти в баланс (инъекция 3D).
+
+        Сравнивается ВЕКТОР U, а не |U|: у шарнира осевой остаток |Uz| = 28 г·мм,
+        и вклад детали 0.09 г (энкодер) на 3 мм — это 0.27 г·мм, то есть в |U|
+        всего 0.001 г·мм. Вектор же меняется ровно на m·Δx, и это проверяется.
+        """
         for s in BOTH:
-            base = mass.com_offset_mm(s)
+            base = mass.unbalance_vector_gmm(s)
             for i, p in enumerate(s.parts):
                 old = _patched_parts(s, i, 3.0)
                 try:
-                    moved = mass.com_offset_mm(s)
+                    moved = mass.unbalance_vector_gmm(s)
                 finally:
                     _restore(s, old)
+                dx = max(abs(moved[k] - base[k]) for k in range(3))
                 with self.subTest(article=s.key, part=p.name):
-                    self.assertGreater(abs(moved - base), 1e-4,
-                                       "сдвиг %s не изменил e" % p.name)
+                    self.assertAlmostEqual(dx, p.m_g * 3.0, delta=1e-9,
+                                           msg="сдвиг %s не вошёл в U" % p.name)
 
     def test_z_enters_the_balance(self):
         """Осевой сдвиг (z) детали меняет |U| — в итерации 04 z не было вовсе."""
@@ -495,7 +502,8 @@ class CorrectionGeometryTest(unittest.TestCase):
         покрытие 87.1% поз. Угол инвариантен к кату и рысканию — довернуть
         нечем (ревью it7, находка 1).
         """
-        for s in BOTH:
+        # одна ось (у POOL57 вторая степень свободы не поставлена)
+        for s in (P.POOL57,):
             with self.subTest(article=s.key):
                 ratio = mass.far_offset_mm(s) / mass.SIM_ALONG_AXIS_MM
                 self.assertAlmostEqual(
@@ -504,13 +512,17 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertAlmostEqual(
                     mass.pose_coverage(s),
                     1.0 - 2.0 * mass.dead_zone_deg(s) / 180.0, places=12)
-        self.assertAlmostEqual(mass.dead_zone_deg(P.PYR68), 11.6, places=1)
-        self.assertAlmostEqual(mass.pose_coverage(P.PYR68), 0.871, places=3)
-        self.assertGreater(mass.pose_coverage(P.POOL57),
-                           mass.pose_coverage(P.PYR68))
+                self.assertAlmostEqual(mass.dead_zone_deg(s), 9.7, places=1)
+                self.assertAlmostEqual(mass.pose_coverage(s), 0.892, places=3)
+        # шарнир: мёртвой зоны нет НИ В ОДНОМ направлении (перебор 720 направлений)
+        self.assertEqual(mass.dead_zone_deg(P.PYR68), 0.0)
+        self.assertEqual(mass.pose_coverage(P.PYR68), 1.0)
+        self.assertGreater(mass.pose_coverage(P.PYR68), 0.87)
+        self.assertGreater(mass.hinge_thrust_gain_min(P.PYR68),
+                           mass.thrust_gain_required(P.PYR68))
 
     def test_balance_sensitivity_and_v_min_range(self):
-        """e = 0.030 мм — номинал идеальной посадки; ошибки дают диапазон.
+        """e = 0.100 мм — номинал посадки шарнира; ошибки дают диапазон.
 
         Груз 65 г на 0.1 мм от номинала добавляет 0.0231 мм, кольцо 63.8 г —
         0.0227 мм; вместе e = 0.076 мм. v_min растёт как sqrt(e), поэтому
@@ -521,13 +533,13 @@ class CorrectionGeometryTest(unittest.TestCase):
         self.assertAlmostEqual(mass.balance_sensitivity_mm("load", 0.1, s),
                                65.0 * 0.1 / 281.0, places=12)
         self.assertAlmostEqual(mass.balance_sensitivity_mm("ring", 0.1, s),
-                               63.823 * 0.1 / 281.0, places=12)
+                               mass.ring_g(s) * 0.1 / 281.0, places=12)
         e0, e1 = mass.com_offset_range_mm(s, 0.1)
         self.assertAlmostEqual(e0, mass.com_offset_mm(s), places=12)
-        self.assertAlmostEqual(e1, 0.0760, places=3)
+        self.assertAlmostEqual(e1, 0.1434, places=3)
         v0, v1 = mass.v_min_range_mps(s, 0.1)
         self.assertAlmostEqual(v0, mass.v_min_for_e_mm(e0), places=12)
-        self.assertAlmostEqual(v1, 0.0453, places=3)
+        self.assertAlmostEqual(v1, 0.0624, places=3)
         # v_min ∝ sqrt(e): проверка формы, а не только числа
         self.assertAlmostEqual(v1 / v0, math.sqrt(e1 / e0), places=12)
         self.assertLess(v1, 0.075)
@@ -571,7 +583,7 @@ class CorrectionGeometryTest(unittest.TestCase):
                 # на границе критерий b ≤ 500·a·s²/v² обращается в равенство
                 cap = 500.0 * mass.accel_mps2(s) * s_m ** 2 / v ** 2
                 self.assertAlmostEqual(cap, b_mm, places=9)
-        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68), 3.040, places=3)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68), 3.125, places=3)
         self.assertAlmostEqual(mass.speed_ceiling_mps(P.POOL57), 2.485, places=3)
 
     def test_speed_estimate_is_below_ceiling_by_sim_ratio(self):
@@ -589,7 +601,7 @@ class CorrectionGeometryTest(unittest.TestCase):
                 ceil = mass.speed_ceiling_mps(s)
                 self.assertAlmostEqual(est, ceil * math.sqrt(0.664), places=12)
                 self.assertLess(est, ceil)
-        self.assertAlmostEqual(mass.speed_estimate_mps(P.PYR68), 2.477, places=3)
+        self.assertAlmostEqual(mass.speed_estimate_mps(P.PYR68), 2.546, places=3)
         self.assertAlmostEqual(mass.speed_estimate_mps(P.POOL57), 2.025, places=3)
 
 

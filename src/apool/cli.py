@@ -127,10 +127,10 @@ def report():
     add(f"  ниже v_min шар не держит линию; выше — катится и вынос оплачивается "
         f"на каждом обороте (ценой {mass.barrier_j(act)*1000:.2f} мДж)")
     e0, e1 = mass.com_offset_range_mm(act, 0.1)
-    v0, v1 = mass.v_min_range_mps(act, 0.1)
+    vm0, vm1 = mass.v_min_range_mps(act, 0.1)
     add(f"  e без груза: {e0:.3f} мм номинал (точная посадка) -> {e1:.3f} мм "
         f"при ошибках посадки груза и кольца по 0.10 мм")
-    add(f"  v_min без груза: {v0:.3f} -> {v1:.3f} м/с (v_min ~ sqrt(e))")
+    add(f"  v_min без груза: {vm0:.3f} -> {vm1:.3f} м/с (v_min ~ sqrt(e))")
     add("")
     add("  ПРЕДЕЛ СКОРОСТИ (одно место расчёта: b ≤ 500·a·s²/v²)")
     s_m, b_mm = mass.speed_limit_geometry(act)
@@ -285,13 +285,34 @@ def report():
     add(f"  предел чистого качения {control.gyro_clean_limit():.2f} м/с. Это история:")
     add("  числа оставлены, чтобы старый тег оставался воспроизводимым.")
     add("")
-    add("ВЫВОД ПО ВАРИАНТУ 4.1")
+    add("ВЫВОД ПО ВАРИАНТУ 4.2 (2-DOF ШАРНИР)")
     add(f"  {P.ACTIVE.label}: груз {P.ACTIVE.load_g:.0f} г на ось, вынос "
         f"{mass.max_offset_mm(P.ACTIVE):.1f} мм, момент {mass.torque_nm(P.ACTIVE)*1000:.2f} мН·м,")
-    add(f"  разгон {mass.accel_axis_mps2(P.ACTIVE):.2f} м/с² на ось и "
-        f"{mass.accel_mps2(P.ACTIVE):.2f} м/с² по двум осям = "
-        f"{mass.slip_fraction(P.ACTIVE)*100:.0f}% μ·g.")
-    add("  Направления: один диск — линия/эллипс/круг по позе; две оси — любое.")
+    add(f"  разгон {mass.accel_mps2(P.ACTIVE):.2f} м/с² в любом направлении "
+        f"({mass.slip_fraction(P.ACTIVE)*100:.0f}% μ·g), момент "
+        f"{mass.torque_nm(P.ACTIVE)*1000:.2f} мН·м.")
+    add(f"  Направления: азимут 360° + возвышение {P.ACTIVE.elev_deg:.0f}°; "
+        f"минимум проекции выноса {mass.hinge_thrust_gain(P.ACTIVE):.3f} "
+        f"({mass.hinge_thrust_gain(P.ACTIVE)*mass.accel_mps2(P.ACTIVE):.3f} м/с²), "
+        f"хуже всего вдоль оси каретки.")
+    add(f"  мёртвая зона {mass.dead_zone_deg(P.ACTIVE):.1f}° по перебору 720 "
+        f"направлений, покрытие {mass.pose_coverage(P.ACTIVE)*100:.1f}%")
+    lim, who = mass.elevation_limit_deg(P.ACTIVE)
+    cl, _ = mass.hinge_clearance_mm(P.ACTIVE)
+    add(f"  ход возвышения ±{P.ACTIVE.elev_deg:.0f}°: зазор {cl:.3f} мм, предел "
+        f"{lim:.2f}° по «{who}»")
+    add(f"  шарнир: {mass.hinge_mass_g(P.ACTIVE):.1f} г, {len(mass.hinge_parts(P.ACTIVE))} "
+        f"деталей; сборка {len(mass.shapes(P.ACTIVE))} тел, "
+        f"{len(mass.mates(P.ACTIVE))} посадок, пересечений "
+        f"{'ноль' if mass.layout_ok(P.ACTIVE) else 'ЕСТЬ'}")
+    st = mass.hold_stall_fraction(P.ACTIVE)
+    add(f"  удержание выноса: {mass.hold_torque_nm(P.ACTIVE)*1000:.2f} мН·м = "
+        f"{st*100:.0f}% стойла, {mass.hold_current_hinge_a(P.ACTIVE)*1000:.0f} мА, "
+        f"{mass.hold_hours(P.ACTIVE)*60:.0f} мин на {mass.battery_ah(P.ACTIVE)*1000:.0f} мА·ч")
+    pk = mass.parking(P.ACTIVE)
+    add(f"  парковка без питания: уклон {pk['slope_deg']:.2f}°, клевок "
+        f"{pk['hold_force_n']:.3f} Н против {pk['roll_force_n']:.3f} Н качения "
+        f"({pk['ratio']:.1f}x) — ОТКРЫТО")
     add(f"  Кривизна на 1 м/с: радиус {mass.curvature_m(P.ACTIVE, v=1.0):.2f} м, смещение "
         f"{mass.correction_mm_per_m(P.ACTIVE, 1.0):.0f} мм на метр пути; на 0.3 м/с — "
         f"{mass.curvature_m(P.ACTIVE, v=0.3):.2f} м.")
@@ -305,7 +326,7 @@ def report():
     add(f"  Батарея: {mass.standby_hours(P.ACTIVE):.1f} ч ожидания или "
         f"{mass.play_hours(P.ACTIVE, 1.0):.2f} ч игры с правкой раз в секунду; "
         f"{mass.corrections_per_charge(P.ACTIVE):.0f} правок по мотору.")
-    add("  Рейка 4.0 оставлена историей. Решение — docs/decision.md §1a.")
+    add("  Рейка 4.0 и диск 4.1 оставлены историей. Решение — docs/decision.md §1e.")
     return "\n".join(out)
 
 

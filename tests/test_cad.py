@@ -49,7 +49,7 @@ class ModelMatchesParamsTest(unittest.TestCase):
         have = {b["src"] for b in DOC["bodies"] if b["src"]}
         parts = {p.name for p in SPEC.parts if "диск" not in p.name}
         self.assertTrue(parts.issubset(have), parts - have)
-        self.assertIn("carrier", {b["slug"] for b in DOC["bodies"]})
+        self.assertIn("carrier-plate", {b["slug"] for b in DOC["bodies"]})
         # кольцо — две половинки пояса (шов 1 мм вычтен), поэтому проверяем
         # обе и то, что сумма их бюджетной массы равна кольцу из mass.py
         names = {b["name"] for b in DOC["bodies"]}
@@ -75,19 +75,24 @@ class ModelMatchesParamsTest(unittest.TestCase):
         self.assertLess(load["volume_mm3"], 1.05 * mass.load_area_mm2(SPEC)
                         * mass.load_t_mm(SPEC))
 
-    def test_disc_sits_under_the_sector_not_through_it(self):
-        """Посадка: носитель ниже груза на t/2 + своя полутолщина, без нахлёста."""
+    def test_load_hangs_on_the_axle_inside_the_yoke(self):
+        """Посадка 2-DOF: груз на оси возвышения, ось в вилке, диска нет.
+
+        Осевого сдвига ЦМ от посадки носителя больше нет (com_shift_mm = 0):
+        груз сидит на оси прямо в экваториальной плоскости, а осевой разбаланс
+        считает mass.unbalance_vector_gmm.
+        """
         load = [b for b in DOC["bodies"] if b["slug"] == "load-sector"][0]
-        disc = [b for b in DOC["bodies"] if b["slug"] == "carrier"][0]
-        # носитель лежит снизу: нижняя плоскость = -t_груза/2 - t_диска.
-        # Верхняя плоскость совпадает с нижней стороной груза (соприкасается).
-        self.assertAlmostEqual(disc["hi"], load["lo"], delta=1e-6)
-        disc_thickness = next(sh.hi - sh.lo for sh in mass.shapes(SPEC)
-                              if sh.src and "диск" in sh.src and "заметание" in sh.name)
-        self.assertAlmostEqual(disc["hi"] - disc["lo"], disc_thickness, delta=1e-6)
-        self.assertAlmostEqual(disc["lo"],
-                               -mass.load_t_mm(SPEC) / 2.0 - disc_thickness,
-                               delta=5e-6)
+        slugs = {b["slug"] for b in DOC["bodies"]}
+        self.assertNotIn("carrier", slugs)
+        self.assertIn("elev-axle", slugs)
+        self.assertIn("yoke", slugs)
+        self.assertAlmostEqual(DOC["totals"]["com_shift_mm"], 0.0, delta=1e-3)
+        axle = [b for b in DOC["bodies"] if b["slug"] == "elev-axle"][0]
+        # ось проходит сквозь груз по y: её длина больше диаметра ступицы
+        self.assertGreater(axle["hi"] - axle["lo"], 2.0 * mass.load_r1_mm(SPEC))
+        # габарит CAD округлён до 0.1 мм, поэтому допуск не 1e-6
+        self.assertAlmostEqual(load["lo"], -mass.load_t_mm(SPEC) / 2.0, delta=1e-2)
 
     def test_bodies_take_their_envelopes_from_mass_shapes(self):
         """Размеры тела = габарит из mass.shapes() (кроме выведенных из fill)."""
@@ -266,7 +271,7 @@ class TestCanFailTest(unittest.TestCase):
 
     def test_shifted_part_breaks_the_model(self):
         doc = json.loads(json.dumps(DOC))
-        motor = [b for b in doc["bodies"] if b["slug"] == "motor"][0]
+        motor = [b for b in doc["bodies"] if b["slug"] == "motor-az"][0]
         motor["lo"] += 1.0
         motor["hi"] += 1.0
         self.assertTrue(cad.check(doc, SPEC))
@@ -274,15 +279,15 @@ class TestCanFailTest(unittest.TestCase):
     def test_one_millimetre_shift_is_caught(self):
         """Сдвиг энкодера на 1 мм вверх расходится с единой геометрией."""
         bodies = list(cad.bodies(SPEC))
-        i = next(k for k, b in enumerate(bodies) if b.slug == "encoder")
+        i = next(k for k, b in enumerate(bodies) if b.slug == "encoder-az")
         bodies[i] = replace(bodies[i], lo=bodies[i].lo + 1.0, hi=bodies[i].hi + 1.0)
         errs = cad.verify(tuple(bodies), SPEC)
-        self.assertTrue(any("encoder.lo" in e for e in errs), errs)
+        self.assertTrue(any("encoder-az.lo" in e for e in errs), errs)
 
     def test_stale_model_json_is_caught_by_the_doc_check(self):
         """Правка params.py без пересборки `make cad` — ошибка, а не «почти»."""
         doc = json.loads(json.dumps(DOC))
-        motor = [b for b in doc["bodies"] if b["slug"] == "motor"][0]
+        motor = [b for b in doc["bodies"] if b["slug"] == "motor-az"][0]
         motor["lo"] -= 0.02                     # даже 20 мкм видны
         self.assertTrue(cad.check(doc, SPEC))
 
