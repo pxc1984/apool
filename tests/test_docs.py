@@ -384,7 +384,9 @@ class DocNumbersAddressTest(unittest.TestCase):
         """Любое «e = X мм» вне исторического абзаца обязано быть числом модели."""
         pyr, pool = P.PYR68, P.POOL57
         allowed = set()
-        for s in (pyr, pool):
+        # все действующие артикулы: с итерации 12 их три, и радиальный пишет
+        # своё e (0.032 в парковке) в тех же документах
+        for s in (pyr, pool, P.PYR68_RADIAL):
             allowed.add(round(mass.com_offset_mm(s), 3))
             allowed.add(round(mass.com_offset_states(s)[0][1], 3))
             for e in mass.com_offset_range_mm(s, 0.1):
