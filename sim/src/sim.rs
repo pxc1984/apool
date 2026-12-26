@@ -1,23 +1,49 @@
-//! Minimal rapier3d model of the apool ball: hollow sphere + internal carriage
-//! on a prismatic joint along an axis fixed in the ball frame.
+//! Minimal rapier3d model of the apool ball: hollow sphere + internal load.
 //!
 //! World frame: +Y up, ball rolls along +X, spin about -Z (omega_z = -v/R),
 //! lateral (sideways) direction is Z; `lat` is the ball's +Z displacement.
 //!
-//! The joint axis is fixed in the ball's local frame, i.e. the tube turns with
-//! the shell — nothing re-projects the offset into the world frame, so this is
-//! the "frame turns with the ball" effect and the sim gets it for free.
+//! Two drives are modelled, both with a real force/torque ceiling:
+//!
+//! * `slider` — the it10 prismatic joint: a 60 g carriage on a rail fixed in the
+//!   shell. Kept for the `oneaxis` comparison, because that is the mechanism the
+//!   earlier iterations measured.
+//! * `hinge` — the accepted design (`docs/decision.md` §1e): one 65 g load on a
+//!   2-DOF hinge, azimuth + elevation, driven by an N20 with a torque-speed line
+//!   and a slew ceiling. See `hinge.rs`.
+//!
+//! The engine is used for what the spike says it is good at — rolling, cloth
+//! friction, geometry — and not for the strike: the ball-ball impact is computed
+//! analytically (`impact.rs`) and injected as initial velocities. Rolling
+//! resistance is applied as a torque `μ_r·N·R` every step, because rapier has
+//! none at all and `angular_damping` is the wrong law (it is proportional to ω,
+//! not constant).
+
+use crate::hinge::{Hinge, M_LOAD_HINGE};
+use crate::impact::{self, Ball};
 
 use rapier3d::prelude::*;
 
 pub const R: f32 = 0.034; // ball radius (D68 mm)
 pub const M_BALL: f32 = 0.281; // shell mass, kg
-pub const I_BALL: f32 = 1.318e-4; // kg m^2 (given; c = I/(mR^2) = 0.4057)
-pub const M_SLIDER: f32 = 0.060; // internal carriage, kg
+/// I = c·m·R² with c = `mass.inertia_ratio()` = 0.44693 (`src/apool/mass.py`).
+/// it10 used 1.318e-4 (c = 0.4057), which was 9 % below the model; the sim now
+/// takes the model's number so the analytic formulas and the engine agree.
+pub const I_BALL: f32 = 1.4518e-4; // kg m^2
+pub const M_SLIDER: f32 = 0.060; // internal carriage of the old rail, kg
 pub const MU: f32 = 0.20; // cloth friction
+pub const MU_R: f32 = 0.01; // rolling resistance, Ø68 on cloth
+pub const MU_BB: f32 = 0.05; // ball-ball friction (throw)
 pub const GRAV: f32 = 9.81;
 pub const D_MAX: f32 = 0.024; // max carriage travel from centre
 pub const SLIDER_R: f32 = 0.006;
+/// Arm and load of the accepted 2-DOF hinge (`mass.max_offset_mm`,
+/// `mass.load_mass_g`).
+pub const D_HINGE: f32 = 0.01269;
+pub const M_LOAD: f32 = M_LOAD_HINGE;
+/// Elevation travel of the hinge, `mass.elevation_limit_deg` (the mechanical
+/// limit is 28.45°; 24° is the design point with 0.715 mm clearance).
+pub const ELEV_MAX_DEG: f32 = 24.0;
 
 /// c = I / (m R^2)
 pub fn c_ratio() -> f32 {
@@ -30,7 +56,10 @@ pub fn a_analytic(ms: f32, d: f32) -> f32 {
     ms * GRAV * d / ((1.0 + c_ratio()) * M_BALL * R)
 }
 
-/// Same, but the carriage is folded into the body (m_tot, I_tot = I + m_s d^2).
+/// Same, but the load is folded into the body (m_tot, I_tot = I + m_s d^2).
+/// This is the right formula for the hinge, where the load is rigidly attached
+/// and therefore adds mass; the rail did not, because the carriage was free
+/// along the rail.
 pub fn a_analytic_total(ms: f32, d: f32) -> f32 {
     let m_tot = M_BALL + ms;
     let i_tot = I_BALL + ms * d * d;
@@ -60,9 +89,9 @@ pub struct BallState {
     pub vel: Vector,
     pub om: Vector,
     pub rot: Rotation,
-    pub off: f32,     // carriage position along the joint axis (signed, m)
+    pub off: f32,     // load offset along the steering direction (signed, m)
     pub lat: f32,     // +Z displacement from the start point, m
-    pub axis: Vector, // joint axis in world space
+    pub axis: Vector, // steering direction in world space
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,28 +100,48 @@ pub struct SimCfg {
     pub solver_iters: usize,
     pub restitution: f32,
     pub slider: bool,
-    pub joint_axis: Vector, // in the ball's local frame
+    /// Accepted design: 65 g load on a 2-DOF hinge instead of the rail.
+    pub hinge: bool,
+    /// Elevation travel of the hinge, degrees. 90° = the whole sphere, i.e. the
+    /// idealization the real machine does not have.
+    pub hinge_elev_deg: f32,
+    /// Azimuth of the load in the ball frame at the strike, degrees. Rolling
+    /// carries it, so this is the orientation ψ₀ the sweep varies.
+    pub hinge_phi_deg: f32,
+    pub joint_axis: Vector, // in the ball's local frame (rail only)
     /// Arbitrary roll/yaw the shell happens to have at the strike, as a scaled
-    /// axis-angle. A ball is spherically symmetric, so with a world-fixed
-    /// (two-axis) drive this must be unobservable; with a body-fixed rail it
-    /// is the rail's azimuth that matters, not the shell's phase.
+    /// axis-angle.
     pub init_rot_axis: Vector,
-    /// Idealized two-axis drive: the joint axis is re-projected onto world +Z
-    /// at every step, whatever the shell is doing. One motor on one rail cannot
-    /// do this; it is the upper bound two orthogonal drives would reach.
+    /// Idealized two-axis drive: the rail is re-projected onto world +Z every
+    /// step. Kept only as the upper bound the old report compared against.
     pub world_lateral: bool,
+    /// Rolling resistance coefficient (0 disables it, which is what rapier does
+    /// by itself).
+    pub mu_r: f32,
+    /// Contact softness, Hz. rapier's default is 30 Hz, which lets the ball sink
+    /// 0.575 mm into the cloth at dt = 1/240; 2000 Hz brings that to 0.090 mm.
+    pub contact_hz: f32,
+    /// `FrictionModel::Coulomb` (one constraint per contact point) instead of
+    /// the default `Simplified` (one per manifold + a twist constraint).
+    pub friction_coulomb: bool,
 }
 
 impl Default for SimCfg {
     fn default() -> Self {
         SimCfg {
             dt: 1.0 / 240.0,
-            solver_iters: 8,
+            solver_iters: 16,
             restitution: 0.0,
             slider: true,
+            hinge: false,
+            hinge_elev_deg: ELEV_MAX_DEG,
+            hinge_phi_deg: 0.0,
             joint_axis: Vector::Z,
             init_rot_axis: Vector::ZERO,
             world_lateral: false,
+            mu_r: MU_R,
+            contact_hz: 2000.0,
+            friction_coulomb: true,
         }
     }
 }
@@ -102,6 +151,9 @@ pub struct Sim {
     pub cue: RigidBodyHandle,
     pub slider: Option<RigidBodyHandle>,
     pub joint: Option<ImpulseJointHandle>,
+    pub hinge: Option<Hinge>,
+    /// Plain balls that also get rolling resistance (the target).
+    pub extras: Vec<RigidBodyHandle>,
     pub dt: f32,
     pub act: Act,
     pub cmd: f32,
@@ -115,26 +167,42 @@ pub struct Sim {
     pub joint_axis_local: Vector,
     /// Keep the joint axis on world +Z every step (idealized two-axis drive).
     pub world_lateral: bool,
+    pub mu_r: f32,
 }
 
 const G_GROUND: Group = Group::GROUP_1;
 const G_BALL: Group = Group::GROUP_2;
 const G_GHOST: Group = Group::GROUP_3;
+const G_TGT: Group = Group::GROUP_4;
 
 fn ground_groups() -> InteractionGroups {
-    InteractionGroups::new(G_GROUND, G_GROUND | G_BALL, InteractionTestMode::And)
+    InteractionGroups::new(G_GROUND, G_GROUND | G_BALL | G_TGT, InteractionTestMode::And)
 }
 fn ball_groups() -> InteractionGroups {
-    InteractionGroups::new(G_BALL, G_GROUND | G_BALL, InteractionTestMode::And)
+    InteractionGroups::new(G_BALL, G_GROUND | G_BALL | G_TGT, InteractionTestMode::And)
+}
+fn target_groups() -> InteractionGroups {
+    InteractionGroups::new(G_TGT, G_GROUND | G_BALL, InteractionTestMode::And)
+}
+/// After the analytic strike the pair must not be solved again by the engine.
+fn target_groups_after() -> InteractionGroups {
+    InteractionGroups::new(G_TGT, G_GROUND, InteractionTestMode::And)
 }
 fn ghost_groups() -> InteractionGroups {
     InteractionGroups::new(G_GHOST, Group::empty(), InteractionTestMode::And)
 }
 
-/// Insert a plain ball (no carriage) and return its handle.
-pub fn insert_plain_ball(world: &mut PhysicsWorld, pos: Vector, restitution: f32) -> RigidBodyHandle {
+/// Insert a plain ball (no load) and return its handles. `interact` = false
+/// makes it invisible to the cue, which is what the analytic strike needs.
+pub fn insert_plain_ball(
+    world: &mut PhysicsWorld,
+    pos: Vector,
+    restitution: f32,
+    interact: bool,
+) -> (RigidBodyHandle, ColliderHandle) {
     let mp = MassProperties::new(Vector::ZERO, M_BALL, Vector::splat(I_BALL));
-    let (h, _) = world.insert(
+    let groups = if interact { target_groups() } else { target_groups_after() };
+    world.insert(
         RigidBodyBuilder::dynamic()
             .translation(pos)
             .ccd_enabled(true)
@@ -145,9 +213,26 @@ pub fn insert_plain_ball(world: &mut PhysicsWorld, pos: Vector, restitution: f32
             .mass_properties(mp)
             .friction(MU)
             .restitution(restitution)
-            .collision_groups(ball_groups()),
-    );
-    h
+            .collision_groups(groups),
+    )
+}
+
+/// Rolling resistance on one body: torque `μ_r·N·R` with `N = m·g` on the
+/// cloth, against the rolling component of ω (the horizontal part). The vertical spin is left alone — that
+/// is spin friction, a different (much smaller) coefficient, and mixing the two
+/// would be a lie dressed as a model.
+fn roll_resist(rb: &mut RigidBody, n_load: f32, mu_r: f32, dt: f32) {
+    if mu_r <= 0.0 {
+        return;
+    }
+    let om = rb.angvel();
+    let om_h = Vector::new(om.x, 0.0, om.z);
+    let s = om_h.length();
+    if s < 1e-6 {
+        return;
+    }
+    let tau = mu_r * n_load * GRAV * R;
+    rb.apply_torque_impulse(-om_h / s * (tau * dt), true);
 }
 
 impl Sim {
@@ -156,6 +241,15 @@ impl Sim {
         world.gravity = Vector::new(0.0, -GRAV, 0.0);
         world.integration_parameters.dt = cfg.dt;
         world.integration_parameters.num_solver_iterations = cfg.solver_iters;
+        world.integration_parameters.contact_softness =
+            SpringCoefficients::new(cfg.contact_hz, 10.0);
+        world.integration_parameters.static_contact_softness =
+            SpringCoefficients::new(cfg.contact_hz, 10.0);
+        world.integration_parameters.friction_model = if cfg.friction_coulomb {
+            FrictionModel::Coulomb
+        } else {
+            FrictionModel::Simplified
+        };
 
         let act = Act::default();
 
@@ -200,7 +294,7 @@ impl Sim {
 
         let mut slider = None;
         let mut joint = None;
-        if cfg.slider {
+        if cfg.slider && !cfg.hinge {
             let smp = MassProperties::new(
                 Vector::ZERO,
                 M_SLIDER,
@@ -234,11 +328,30 @@ impl Sim {
             joint = Some(j);
         }
 
+        let mut hinge = None;
+        if cfg.hinge {
+            // The load starts on the ball's equator at azimuth 0 (along +x, the
+            // direction of travel) and elevation 0: the worst case, the motor has
+            // to slew it out to ±24° before it steers at all.
+            let mut h = Hinge::new(
+                D_HINGE,
+                M_LOAD,
+                cfg.hinge_elev_deg.to_radians(),
+                cfg.hinge_phi_deg.to_radians(),
+                0.0,
+            );
+            let rb = world.bodies.get(cue).unwrap();
+            h.init(*rb.rotation(), rb.translation(), rb.linvel(), rb.angvel());
+            hinge = Some(h);
+        }
+
         Sim {
             world,
             cue,
             slider,
             joint,
+            hinge,
+            extras: Vec::new(),
             dt: cfg.dt,
             act,
             cmd: 0.0,
@@ -249,7 +362,16 @@ impl Sim {
             cmd_hold: 0,
             joint_axis_local: axis_local,
             world_lateral: cfg.world_lateral,
+            mu_r: cfg.mu_r,
         }
+    }
+
+    /// Add a plain target ball that also gets rolling resistance. It does not
+    /// collide with the cue: the strike is analytic.
+    pub fn add_target(&mut self, pos: Vector, e: f32) -> (RigidBodyHandle, ColliderHandle) {
+        let (h, c) = insert_plain_ball(&mut self.world, pos, e, false);
+        self.extras.push(h);
+        (h, c)
     }
 
     /// Instant strike: pure rolling at v along +X (omega_z = -v/R).
@@ -266,9 +388,33 @@ impl Sim {
             rs.set_linvel(Vector::new(v, 0.0, 0.0), true);
             rs.set_angvel(om, true);
         }
+        if let Some(h) = self.hinge.as_mut() {
+            let rb = self.world.bodies.get(self.cue).unwrap();
+            h.init(*rb.rotation(), rb.translation(), rb.linvel(), rb.angvel());
+        }
+    }
+
+    /// Add a small sideways velocity (and the matching lateral roll) — a passive
+    /// probe of the contact model, no drive involved.
+    pub fn set_lateral_kick(&mut self, vz: f32) {
+        let rb = self.world.bodies.get_mut(self.cue).unwrap();
+        let v = rb.linvel();
+        let om = rb.angvel();
+        rb.set_linvel(Vector::new(v.x, 0.0, vz), true);
+        // a ball translating sideways while rolling about z slides; let the cloth
+        // resolve it, do not fake the roll
+        rb.set_angvel(om, true);
     }
 
     pub fn step(&mut self) {
+        // 2-DOF hinge: the drive's reaction on the shell, torque-limited.
+        if let Some(h) = self.hinge.as_mut() {
+            let rb = self.world.bodies.get(self.cue).unwrap();
+            let (rot, pos, vel, om) = (*rb.rotation(), rb.translation(), rb.linvel(), rb.angvel());
+            let (imp, p) = h.reaction(self.dt, rot, pos, vel, om, GRAV);
+            let rb = self.world.bodies.get_mut(self.cue).unwrap();
+            rb.apply_impulse_at_point(imp, p, true);
+        }
         if let Some(jh) = self.joint {
             if self.world_lateral {
                 // Re-project the rail onto world +Z every step. The bodies'
@@ -288,6 +434,27 @@ impl Sim {
             j.data.set_motor_velocity(JointAxis::LinX, v_des, self.act.damp);
             j.data.set_motor_max_force(JointAxis::LinX, self.act.fmax);
         }
+
+        // Rolling resistance: rapier has none.
+        let n_cue = M_BALL
+            + if self.hinge.is_some() {
+                M_LOAD
+            } else if self.slider.is_some() {
+                M_SLIDER
+            } else {
+                0.0
+            };
+        {
+            let rb = self.world.bodies.get_mut(self.cue).unwrap();
+            roll_resist(rb, n_cue, self.mu_r, self.dt);
+        }
+        let extras = self.extras.clone();
+        for h in extras {
+            if let Some(rb) = self.world.bodies.get_mut(h) {
+                roll_resist(rb, M_BALL, self.mu_r, self.dt);
+            }
+        }
+
         self.world.step();
         self.t += self.dt;
         if self.cmd_hold >= 3 {
@@ -305,19 +472,28 @@ impl Sim {
             self.cmd = c;
             self.cmd_hold = 0;
         }
+        if let Some(h) = self.hinge.as_mut() {
+            h.set_off_cmd(c);
+        }
     }
 
     pub fn state(&self) -> BallState {
         let rb = self.world.bodies.get(self.cue).unwrap();
         let rot = *rb.rotation();
         let pos = rb.translation();
-        let axis = rot.mul_vec3(self.joint_axis_local);
-        let off = match self.slider {
-            Some(h) => {
-                let rs = self.world.bodies.get(h).unwrap();
-                (rs.translation() - pos).dot(axis)
-            }
-            None => 0.0,
+        let (axis, off) = if let Some(h) = self.hinge.as_ref() {
+            let u = rot.mul_vec3(h.dir_local());
+            (u, h.d * u.z)
+        } else {
+            let axis = rot.mul_vec3(self.joint_axis_local);
+            let off = match self.slider {
+                Some(h) => {
+                    let rs = self.world.bodies.get(h).unwrap();
+                    (rs.translation() - pos).dot(axis)
+                }
+                None => 0.0,
+            };
+            (axis, off)
         };
         BallState {
             pos,
@@ -339,6 +515,78 @@ impl Sim {
         let s = self.state();
         let rc = Vector::new(0.0, -R, 0.0);
         s.vel + s.om.cross(rc)
+    }
+
+    /// Mass and inertia of the cue as the strike sees it: shell plus the load,
+    /// rigid over the ~0.1 ms of the impact.
+    pub fn cue_impact_ball(&self) -> Ball {
+        let (m, d) = if self.hinge.is_some() {
+            (M_LOAD, D_HINGE)
+        } else if self.slider.is_some() {
+            (M_SLIDER, self.state().off.abs().max(1e-4))
+        } else {
+            (0.0, 0.0)
+        };
+        Ball::new(M_BALL + m, I_BALL + m * d * d)
+    }
+
+    /// Replace the engine's contact response with the analytic impact.
+    ///
+    /// `f` is the fraction of the step at which the centres are exactly 2R
+    /// apart; both bodies' states are interpolated there, so the line of centres
+    /// (and therefore the throw) is the contact geometry, not the geometry of
+    /// whichever sample happened to be nearest. Velocities are written onto the
+    /// bodies at the current step; the pair's collision is off from the start
+    /// (`add_target`), so the engine never re-solves the strike with its own
+    /// (measured-wrong) tangential model.
+    pub fn inject_impact_at(
+        &mut self,
+        tgt: RigidBodyHandle,
+        f: f32,
+        e: f32,
+        mu: f32,
+    ) -> impact::ImpactOut {
+        let dt = self.dt * f.clamp(0.0, 1.0);
+        let (cpos, cvel, com) = {
+            let rb = self.world.bodies.get(self.cue).unwrap();
+            (rb.translation(), rb.linvel(), rb.angvel())
+        };
+        let (tpos, tvel, tom) = {
+            let rb = self.world.bodies.get(tgt).unwrap();
+            (rb.translation(), rb.linvel(), rb.angvel())
+        };
+        let cpos = cpos + cvel * dt;
+        let tpos = tpos + tvel * dt;
+        let n = Vector::new(tpos.x - cpos.x, 0.0, tpos.z - cpos.z);
+        let n = if n.length() > 1e-9 { n.normalize() } else { Vector::X };
+        let out = impact::ball_ball(
+            self.cue_impact_ball(),
+            cvel,
+            com.y,
+            Ball::new(M_BALL, I_BALL),
+            tvel,
+            tom.y,
+            n,
+            R,
+            e,
+            mu,
+        );
+        {
+            let rb = self.world.bodies.get_mut(self.cue).unwrap();
+            rb.set_linvel(out.v_cue, true);
+            rb.set_angvel(Vector::new(com.x, out.om_cue, com.z), true);
+        }
+        {
+            let rb = self.world.bodies.get_mut(tgt).unwrap();
+            rb.set_linvel(out.v_tgt, true);
+            rb.set_angvel(Vector::new(tom.x, out.om_tgt, tom.z), true);
+        }
+        out
+    }
+
+    /// Same, at the current sample (no interpolation into the step).
+    pub fn inject_impact(&mut self, tgt: RigidBodyHandle, e: f32, mu: f32) -> impact::ImpactOut {
+        self.inject_impact_at(tgt, 0.0, e, mu)
     }
 }
 

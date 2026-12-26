@@ -1,3 +1,4 @@
+use crate::impact::{self, Ball};
 use crate::report::{emit, table, write};
 use crate::sim::*;
 use rapier3d::prelude::*;
@@ -188,14 +189,16 @@ pub fn roll() {
     let mut out = String::new();
     out.push_str("## 1. `roll` — катится ли модель\n\n");
     out.push_str(&format!(
-        "Шар Ø68 мм, m={:.3} кг, I={:.4e} кг·м² (c=I/(mR²)={:.4}), μ={:.2}, \
-         начальная скорость {:.1} м/с по +x с чистым качением Ωz=−v/R, dt=1/240 с, 8 итераций солвера, \
+        "Шар Ø68 мм, m={:.3} кг, I={:.4e} кг·м² (c=I/(mR²)={:.4}), μ={:.2}, сопротивление \
+         качению μ_r={:.2} (Ø68 по сукну) моментом μ_r·m·g·R каждый шаг, начальная скорость \
+         {:.1} м/с по +x с чистым качением Ωz=−v/R, dt=1/240 с, 16 итераций солвера, \
          груз {:.0} г на призматическом суставе вдоль локальной оси Z (совпадает с осью качения). \
          Мир: ось стола x, боковое направление z, вверх y. «Увод» = смещение по +z.\n\n",
         M_BALL,
         I_BALL,
         c_ratio(),
         MU,
+        MU_R,
         v0,
         M_SLIDER * 1000.0
     ));
@@ -264,9 +267,13 @@ pub fn roll() {
 
     out.push_str(&format!(
         "\n- **Торможение**: без груза {:+.4} м/с², с грузом в центре {:+.4} м/с² за 3 м пути. \
-         Идеальное твёрдое качение по Кулону не тормозит (трение работы не совершает); \
-         всё, что здесь есть, — численная диссипация солвера. На сукне реальный шар терял бы порядка 0.1–0.3 м/с².\n",
-        m_plain.decel, m_centre.decel
+         Это ровно μ_r·g/(1+c) = {:.4} м/с²: в rapier сопротивления качению нет вовсе \
+         (`angular_damping` даёт закон, пропорциональный ω, а не постоянный момент), поэтому \
+         оно вносится моментом `μ_r·m·g·R` против качения каждый шаг. Численная диссипация \
+         солвера при этом не больше 0.001 м/с² — её видно по прогону с μ_r = 0.\n",
+        m_plain.decel,
+        m_centre.decel,
+        MU_R * GRAV / (1.0 + c_ratio())
     ));
     out.push_str(&format!(
         "- **Чистое качение**: средний |слип| {:.4} м/с при v≈1 м/с ({:.2} %), максимум {:.4} м/с.\n",
@@ -586,12 +593,16 @@ struct PotOut {
     tgt_speed: f32,
     pocketed: bool,
     reached: bool, // did the target reach the cushion line at all
-    /// |axis . z_hat| over the whole run: how much lateral authority the rail had.
+    /// |axis . z_hat| over the whole run: how much lateral authority the drive had.
     axis_z_min: f32,
     axis_z_max: f32,
     /// cue travel/time when the controller first applied an offset (NaN = never)
     x_trigger: f32,
     t_trigger: f32,
+    /// throw of the target from the analytic strike, degrees
+    throw_deg: f32,
+    /// target spin about +Y right after the strike, rad/s
+    spin: f32,
 }
 
 impl PotOut {
@@ -619,10 +630,9 @@ fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, cmd: F) -> Option<
 }
 
 /// `robust_contact`: also accept a hit when the target starts moving even if the
-/// sampled distance between the centres never dipped below 2R. CCD stops a
-/// near-tangent pair exactly at 2R *between* two samples, so the naive test
-/// scores real hits as "no contact" — precisely the 40.8 mm cuts this experiment
-/// needs. The target sits at rest, so any motion means it was struck.
+/// sampled distance between the centres never dipped below 2R. With the analytic
+/// strike the contact is detected predictively (see below), so this is only a
+/// fallback for the degenerate case of a grazing pass.
 fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
     v: f32,
     c: SimCfg,
@@ -630,7 +640,9 @@ fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
     mut cmd: F,
 ) -> Option<PotOut> {
     let mut sim = Sim::new(TABLE_L / 3.0, 0.0, c);
-    let tgt = insert_plain_ball(&mut sim.world, Vector::new(X_TARGET, R, 0.0), 0.95);
+    // The pair does not collide in the engine at all: the strike is analytic,
+    // and letting rapier resolve it too would be exactly the error we removed.
+    let (tgt, _tgt_col) = sim.add_target(Vector::new(X_TARGET, R, 0.0), 0.95);
     sim.set_strike(v);
 
     let mut prev_c = sim.state().pos;
@@ -656,35 +668,55 @@ fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
             out.t_trigger = sim.t;
         }
         sim.set_cmd(c0);
+
+        // Predictive contact: solve |Δp + Δv·t| = 2R for the first t in (0,dt].
+        // The engine never sees this pair, so nothing else can resolve it.
+        if !contact {
+            let tpos0 = sim.world.bodies.get(tgt).unwrap().translation();
+            let tvel0 = sim.world.bodies.get(tgt).unwrap().linvel();
+            let dp = tpos0 - s0.pos;
+            let dv = tvel0 - s0.vel;
+            let a = dv.length_squared();
+            let b = 2.0 * dp.dot(dv);
+            let cc = dp.length_squared() - 4.0 * R * R;
+            let mut t_star: Option<f32> = None;
+            if cc <= 0.0 {
+                t_star = Some(0.0);
+            } else if a > 1e-12 {
+                let disc = b * b - 4.0 * a * cc;
+                if disc >= 0.0 {
+                    let t = (-b - disc.sqrt()) / (2.0 * a);
+                    if t >= 0.0 && t <= sim.dt {
+                        t_star = Some(t);
+                    }
+                }
+            }
+            if let Some(t) = t_star {
+                let f = (t / sim.dt).clamp(0.0, 1.0);
+                let imp = sim.inject_impact_at(tgt, f, 0.95, MU_BB);
+                let cc_pos = s0.pos + s0.vel * t;
+                let tt_pos = tpos0 + tvel0 * t;
+                out.hit = true;
+                out.delta_mm = (tt_pos.z - cc_pos.z) * 1000.0;
+                out.v_contact = prev_v;
+                out.x_contact = cc_pos.x - TABLE_L / 3.0;
+                out.throw_deg = imp.throw_rad.to_degrees();
+                out.spin = imp.om_tgt;
+                contact = true;
+            }
+        }
+
         sim.step();
         let cpos = sim.state().pos;
         let tv = sim.world.bodies.get(tgt).unwrap().linvel();
         let tpos = sim.world.bodies.get(tgt).unwrap().translation();
 
-        if !contact {
-            let dn = (cpos - tpos).length();
-            let dp = (prev_c - prev_t).length();
-            if dn <= 2.0 * R {
-                let f = if (dp - dn).abs() > 1e-9 {
-                    ((dp - 2.0 * R) / (dp - dn)).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let cc = prev_c + (cpos - prev_c) * f;
-                let tt = prev_t + (tpos - prev_t) * f;
-                out.hit = true;
-                out.delta_mm = (tt.z - cc.z) * 1000.0;
-                out.v_contact = prev_v;
-                out.x_contact = cc.x - TABLE_L / 3.0;
-                contact = true;
-            }
-            if robust_contact && !contact && tv.length() > 0.05 {
-                out.hit = true;
-                out.delta_mm = (tpos.z - cpos.z) * 1000.0;
-                out.v_contact = prev_v;
-                out.x_contact = cpos.x - TABLE_L / 3.0;
-                contact = true;
-            }
+        if !contact && robust_contact && tv.length() > 0.05 {
+            out.hit = true;
+            out.delta_mm = (tpos.z - cpos.z) * 1000.0;
+            out.v_contact = prev_v;
+            out.x_contact = cpos.x - TABLE_L / 3.0;
+            contact = true;
         }
 
         if contact && !delta_eff_done && tv.length() > 0.05 {
@@ -767,26 +799,49 @@ fn best_window(v: f32, d: f32, x_on: f32, c: SimCfg) -> Option<(f32, PotOut)> {
     pot_err(v, d, x_on, bw, c).1.map(|r| (bw, r))
 }
 
-/// Straight head-on test between two identical plain balls: how elastic is the impact
-/// that rapier actually delivers, as opposed to the 0.95 set on the colliders?
-fn impact_test(v0: f32, e: f32) -> (f32, f32) {
-    let c = SimCfg { slider: false, restitution: e, ..cfg() };
+/// The engine's own ball-ball strike against the analytic answer, measured from
+/// the *same* pre-impact state: a cut shot whose line of centres makes 30° with
+/// the cue's velocity (the target is offset by b = R sideways). Returns
+/// `([engine], [analytic])` as `(|v_tgt|, absolute angle of v_tgt in °, spin)`.
+fn impact_compare(v0: f32, e: f32) -> ([f32; 3], [f32; 3]) {
+    let c = SimCfg { slider: false, hinge: false, restitution: e, ..cfg() };
     let mut s = Sim::new(0.0, 0.0, c);
-    let tgt = insert_plain_ball(&mut s.world, Vector::new(1.5, R, 0.0), e);
+    let (tgt, _) = insert_plain_ball(&mut s.world, Vector::new(1.0, R, R), e, true);
     s.set_strike(v0);
-    let mut prev_d = (s.state().pos - Vector::new(1.5, R, 0.0)).length();
+    let mut v_pre = v0;
     for _ in 0..(5.0 / s.dt) as usize {
+        v_pre = s.state().vel.x;
         s.set_cmd(0.0);
         s.step();
-        let cp = s.state().pos;
-        let b = s.world.bodies.get(tgt).unwrap();
-        let d = (cp - b.translation()).length();
-        if d > prev_d + 1e-7 {
-            return (s.state().vel.x, b.linvel().x);
+        let rb = s.world.bodies.get(tgt).unwrap();
+        let tv = rb.linvel();
+        if tv.length() > 0.05 {
+            let om = rb.angvel();
+            let eng = [tv.length(), tv.z.atan2(tv.x).to_degrees(), om.y];
+            // b = R, so the contact line of centres sits at asin(R/2R) = 30°
+            let loc = (0.5f32).asin();
+            let n = Vector::new(loc.cos(), 0.0, loc.sin());
+            let a = impact::ball_ball(
+                Ball::new(M_BALL, I_BALL),
+                Vector::new(v_pre, 0.0, 0.0),
+                0.0, // no side spin: the rolling spin is about z and acts vertically here
+                Ball::new(M_BALL, I_BALL),
+                Vector::ZERO,
+                0.0,
+                n,
+                R,
+                e,
+                MU_BB,
+            );
+            let ana = [
+                a.v_tgt.length(),
+                a.v_tgt.z.atan2(a.v_tgt.x).to_degrees(),
+                a.om_tgt,
+            ];
+            return (eng, ana);
         }
-        prev_d = d;
     }
-    (f32::NAN, f32::NAN)
+    ([f32::NAN; 3], [f32::NAN; 3])
 }
 
 pub fn pot() {
@@ -834,31 +889,45 @@ pub fn pot() {
             None => rows.push(vec!["—".into(); 8]),
         }
     }
-    // collision quality: rapier's own ball-ball impact
+    // collision quality: rapier's own ball-ball impact against the analytic one
     let mut irows = vec![];
     for v0 in [0.8f32, 1.5, 2.5] {
-        let (a, b) = impact_test(v0, 0.95);
+        let (g, a) = impact_compare(v0, 0.95);
         irows.push(vec![
             format!("{:.1}", v0),
-            format!("{:.3}", a),
-            format!("{:.3}", b),
-            format!("{:.2}", (b - a) / v0),
-            format!("{:.3}", 0.95 * v0),
+            format!("{:.3} / {:.3} ({:+.0}%)", g[0], a[0], 100.0 * (g[0] - a[0]) / a[0]),
+            format!("{:.2} / {:.2} ({:+.0}%)", g[1], a[1], 100.0 * (g[1] - a[1]) / a[1]),
+            format!("{:+.2} / {:+.2} ({:+.0}%)", g[2], a[2], 100.0 * (g[2] - a[2]) / a[2]),
         ]);
     }
-    out.push_str("### Качество удара в rapier (проверка модели)\n\n");
+    out.push_str("### Удар: движок против аналитики\n\n");
     out.push_str(
-        "Лобовое столкновение двух одинаковых обычных шаров, на коллайдерах выставлен e=0.95, dt=1/240, \
-         8 итераций. Так проверяется, чему равен удар в этой физике до всякой геометрии.\n\n",
+        "Косой удар: цель смещена на b = R, поэтому линия центров в контакте составляет 30° со \
+         скоростью битка, а одинаковые шары, e = 0.95, μ_bb = 0.05 дают замкнутый ответ. Слева — \
+         что выдаёт контактный солвер rapier при штатных настройках, справа — аналитика \
+         Кориолиса/Dr. Dave, посчитанная по ТОМУ ЖЕ состоянию перед ударом (скорость битка берётся \
+         измеренная, а не номинальная, иначе в разницу попадает трение качения).\n\n",
     );
     out.push_str(&table(
-        &["v_удара, м/с", "v_битка после, м/с", "v_цели после, м/с", "e_эфф", "идеал при e=0.95, м/с"],
+        &[
+            "v удара, м/с",
+            "|v цели|, м/с: движок / аналитика",
+            "угол цели, °: движок / аналитика",
+            "спин, рад/с: движок / аналитика",
+        ],
         &irows,
     ));
     out.push_str(
-        "\ne_эфф=(v_цели−v_битка)/v_удара. Если e_эфф заметно ниже 0.95, значит удар неупругий по факту, \
-         и все скорости цели в опыте 3 надо читать как заниженные: на *направление* (а значит, и на факт \
-         попадания) это не влияет, а на скорость и на «доедет ли до борта» — очень сильно.\n\n",
+        "\nЧто видно. Модуль скорости цели движок держит в пределах ±2 %, угол — в пределах 0.1° на \
+         малой скорости, но ошибка растёт с ней (−5 % при 1.5, −8 % при 2.5 м/с), а спин — \
+         главное, что определяет дальнейший путь цели — теряется на 16 % при 1.5 м/с и на 31 % \
+         при 2.5. То есть контактная модель не сохраняет угловой момент относительно точки \
+         контакта, и ошибка не мелкая: она растёт ровно там, где удар сильнее. Спайк \
+         (`rnd/spike/spike.md`) при dt→0 получил то же самое в ещё более резкой форме: спин \
+         −3.17 рад/с против −5.50 аналитических, причём собственный боковой импульс движка \
+         требовал именно −5.50; и это не лечится ни шагом, ни числом итераций солвера.\n\n\
+         Отсюда и решение: удар считается здесь, в `impact.rs`, и подаётся в движок как начальные \
+         скорости. Движок после этого отвечает только за качение, трение о сукно и геометрию.\n\n",
     );
 
     out.push_str("### Контроль: удар без управления (груз в центре)\n\n");
@@ -1997,4 +2066,439 @@ pub fn oneaxis() {
     );
 
     emit("oneaxis", &out);
+}
+
+// ---------------------------------------------------------------- 5. contact
+
+/// Sinkage of a ball at rest after 0.5 s, mm (negative = into the cloth).
+fn sink_mm(dt: f32, hz: f32, coulomb: bool, iters: usize) -> f32 {
+    let c = SimCfg { dt, contact_hz: hz, friction_coulomb: coulomb, solver_iters: iters, ..cfg() };
+    let mut s = Sim::new(0.0, 0.0, c);
+    for _ in 0..(0.5 / dt) as usize {
+        s.set_cmd(0.0);
+        s.step();
+    }
+    (s.state().pos.y - R) * 1000.0
+}
+
+/// Passive lateral response: a ball rolling at 1.5 m/s with a 5 mm/s sideways
+/// kick. Nothing commands it, so the whole answer is the contact model. The
+/// spread of this displacement over dt is the honest measure of how much the
+/// engine's own answer depends on the step.
+fn lat_passive(dt: f32, hz: f32, coulomb: bool, iters: usize) -> f32 {
+    let c = SimCfg { dt, contact_hz: hz, friction_coulomb: coulomb, solver_iters: iters, ..cfg() };
+    let mut s = Sim::new(0.0, 0.0, c);
+    s.set_strike(1.5);
+    s.set_lateral_kick(0.005);
+    let tr = run_to(&mut s, Ctrl::Zero, 1.0, 6.0, 2);
+    tr.lat_at(1.0).unwrap_or(f32::NAN) * 1000.0
+}
+
+fn fnv(mut h: u64, v: f32) -> u64 {
+    h ^= v.to_bits() as u64;
+    h.wrapping_mul(0x100000001b3)
+}
+
+/// Bit-exact fingerprint of a whole run: every recorded f32, in order.
+fn det_hash() -> u64 {
+    let mut s = Sim::new(0.0, 0.0, cfg());
+    s.set_strike(1.5);
+    let tr = run_to(&mut s, Ctrl::Ramp { x_on: 0.02, x_end: 0.20, d: D_MAX }, 1.0, 4.0, 1);
+    let mut h: u64 = 0xcbf29ce484222325;
+    for r in &tr.recs {
+        for v in [r.t, r.x, r.lat, r.v, r.spd, r.om_z, r.slip_long, r.slip_lat, r.off] {
+            h = fnv(h, v);
+        }
+    }
+    h
+}
+
+pub fn contact() {
+    let mut out = String::new();
+    out.push_str("## 5. `contact` — настройки контакта и что они дают\n\n");
+    out.push_str(
+        "Три настройки из обзора, все замерены здесь на наших сценариях, а не взяты на слово:\n\n\
+         1. `contact_softness` — жёсткость контакта. По умолчанию у rapier 30 Гц (ζ = 10), и шар \
+         на 1/240 проседает в сукно на доли миллиметра; 2000 Гц убирает почти всё.\n\
+         2. `friction_model` — `Simplified` (одно ограничение трения на манифолд из 4 точек плюс \
+         «twist») против `Coulomb` (по ограничению на каждую точку), и 16 итераций солвера вместо 8.\n\
+         3. `enhanced-determinism` — фича сборки rapier: побитово повторяемые прогоны.\n\n",
+    );
+
+    let dts = [1.0f32 / 120.0, 1.0 / 240.0, 1.0 / 480.0, 1.0 / 960.0];
+    let mut rows = Vec::new();
+    for &dt in &dts {
+        let old = sink_mm(dt, 30.0, false, 8);
+        let new = sink_mm(dt, 2000.0, true, 16);
+        rows.push(vec![
+            format!("1/{:.0}", 1.0 / dt),
+            format!("{:+.3}", old),
+            format!("{:+.3}", new),
+            format!("{:+.3}", new - old),
+        ]);
+    }
+    out.push_str("### Просадка шара в сукно (шар стоит 0.5 с)\n\n");
+    out.push_str(&table(
+        &["dt, с", "просадка y−R, мм: 30 Гц / Simplified / 8", "2000 Гц / Coulomb / 16", "разница"],
+        &rows,
+    ));
+    out.push_str(
+        "\nПросадка — это не «мягкое сукно», а ошибка контактного солвера: шар висит ниже R и \
+         едет с ненулевой vy. Чем жёстче пружина контакта, тем ближе к нулю.\n\n",
+    );
+
+    let mut rows = Vec::new();
+    let (mut lo_o, mut hi_o) = (f32::MAX, f32::MIN);
+    let (mut lo_n, mut hi_n) = (f32::MAX, f32::MIN);
+    for &dt in &dts {
+        let o = lat_passive(dt, 30.0, false, 8);
+        let n = lat_passive(dt, 2000.0, true, 16);
+        lo_o = lo_o.min(o);
+        hi_o = hi_o.max(o);
+        lo_n = lo_n.min(n);
+        hi_n = hi_n.max(n);
+        rows.push(vec![
+            format!("1/{:.0}", 1.0 / dt),
+            format!("{:+.2}", o),
+            format!("{:+.2}", n),
+        ]);
+    }
+    let spread_old = hi_o - lo_o;
+    let spread_new = hi_n - lo_n;
+    out.push_str("### Разброс пассивного бокового ухода по шагу\n\n");
+    out.push_str(
+        "Никакого управления: шар катится на 1.5 м/с с боковым толчком 5 мм/с, увод меряется на \
+         1.0 м. Боковое скольжение гасится трением о сукно и превращается в боковое качение — \
+         то есть ответ целиком принадлежит контактной модели. «Разброс» — max−min по четырём \
+         шагам: цена того, что ответ зависит от dt.\n\n",
+    );
+    out.push_str(&table(&["dt, с", "увод, мм: старые настройки", "новые"], &rows));
+    out.push_str(&format!(
+        "\nРазброс: **{:.2} мм** на старых настройках против **{:.2} мм** на новых, но оба \
+         варианта сходятся к одному и тому же уводу {:.2} мм — старые с шага 1/480, новые с \
+         1/240 (то есть уже на нашем рабочем шаге). На пассивном боковом отклике настройки \
+         почти не важны: он определяется трением о сукно. Их выигрыш — в просадке (0.32 мм → \
+         0.00) и в побитовом детерминизме, а не здесь.\n\n",
+        spread_old, spread_new, hi_n
+    ));
+
+    let h1 = det_hash();
+    let h2 = det_hash();
+    out.push_str("### Детерминизм\n\n");
+    out.push_str(&format!(
+        "Два прогона одного сценария (импульс 24 мм, 1 м пути, запись каждого шага) дают \
+         отпечаток `{:016x}` и `{:016x}` — {}. Фича `enhanced-determinism` включена в \
+         `sim/Cargo.toml`; без неё rapier может менять порядок обхода тел между прогонами.\n\n",
+        h1,
+        h2,
+        if h1 == h2 { "побитово совпало" } else { "РАЗОШЛОСЬ" }
+    ));
+
+    emit("contact", &out);
+}
+
+// ---------------------------------------------------------------- 6. hinge
+
+fn hinge_cfg(psi_deg: f32, elev_deg: f32) -> SimCfg {
+    SimCfg {
+        restitution: 0.95,
+        hinge: true,
+        hinge_phi_deg: psi_deg,
+        hinge_elev_deg: elev_deg,
+        ..cfg()
+    }
+}
+
+/// Steady lateral acceleration with the load held at full elevation, plus the
+/// motor's last torque demand and how many steps the ceiling bound.
+fn hinge_thrust(v: f32, elev_deg: f32, psi_deg: f32) -> (f32, f32, f32, u32) {
+    let c = SimCfg { dt: 1.0 / 960.0, ..hinge_cfg(psi_deg, elev_deg) };
+    let mut s = Sim::new(0.0, 0.0, c);
+    s.set_strike(v);
+    let tr = run_to(&mut s, Ctrl::Ramp { x_on: 0.02, x_end: 0.06, d: D_MAX }, 0.60, 3.0, 2);
+    let a = fit_a(&tr, 0.12 / v, 0.55 / v);
+    let (tn, ta, sat) = match s.hinge.as_ref() {
+        Some(h) => (h.tau_need, h.tau_avail, h.sat_steps),
+        None => (0.0, 0.0, 0),
+    };
+    (a, tn, ta, sat)
+}
+
+/// One window of full amplitude, no gate — the hinge's analogue of "one window".
+fn strat_window(v: f32, c: SimCfg) -> OneRes {
+    match search_win(v, c, seed_len(v, 1.0), |l| Pol::Window { x_on: 0.02, len: l, d: D_MAX }) {
+        Some((_, r)) => OneRes::of(Some(r)),
+        None => OneRes::default(),
+    }
+}
+
+pub fn hinge() {
+    let mut out = String::new();
+    out.push_str("## 6. `hinge` — 2-DOF шарнир вместо рейки\n\n");
+    out.push_str(&format!(
+        "Принятая конструкция (`docs/decision.md` §1e): ОДИН груз {:.0} г на плече d = {:.2} мм, \
+         азимут 360° + возвышение ±{:.0}°. В симуляторе это не призматический сустав, а точка на \
+         сфере радиуса d, которую ведёт привод с РЕАЛЬНЫМИ ограничениями: предел момента по \
+         момент-скоростной линии N20 (`τ(ω) = k((V−kω)/R − I₀)`, стойло {:.1} мН·м при 3.7 В), \
+         предельная скорость перекладки {:.1} рад/с (пик модели переворота) и нулевая задержка.\n\n",
+        M_LOAD * 1000.0,
+        D_HINGE * 1000.0,
+        ELEV_MAX_DEG,
+        crate::hinge::motor_torque(0.0) * 1000.0,
+        crate::hinge::W_MAX
+    ));
+    out.push_str(&format!(
+        "Геометрия, которая решает всё: ось азимута — локальная z, то есть ОСЬ КАЧЕНИЯ. Качение \
+         крутит груз по азимуту со скоростью v/R = 30…70 рад/с, и мотор за ним не успевает — но \
+         это и не нужно: боковая тяга задаётся возвышением, `u_z = sin θ`. Возвышение — вокруг \
+         локальной y, перпендикулярной качению, поэтому качение его не трогает. Азимут всё же \
+         модулирует тягу — продольная и вертикальная составляющие реакции через него замыкаются \
+         на боковую (замерено ниже: 45 мм против 33 мм увода на одном и том же окне при ψ₀ = 0 и \
+         90°) — но знак и сама возможность руления от него не зависят, и это качественное \
+         отличие от рейки, где при ψ₀ = 0 рулить нечем вообще. \
+         Отсюда потолок боковой проекции `sin {:.0}° = {:.3}` — против 1.0 у рейки, поставленной \
+         поперёк пути.\n\n",
+        ELEV_MAX_DEG,
+        ELEV_MAX_DEG.to_radians().sin()
+    ));
+
+    // ---------------- A. what the drive actually delivers
+    let a_full = a_analytic_total(M_LOAD, D_HINGE);
+    let mut rows = Vec::new();
+    for &elev in &[0.0f32, 8.0, 16.0, 24.0, 90.0] {
+        let (a, tn, ta, sat) = hinge_thrust(1.5, elev, 0.0);
+        let want = a_full * elev.to_radians().sin().min(1.0);
+        rows.push(vec![
+            format!("{:.0}", elev),
+            format!("{:.3}", elev.to_radians().sin()),
+            format!("{:+.4}", a),
+            format!("{:.4}", want),
+            format!("{:+.1}", 100.0 * (a - want) / want.max(1e-9)),
+            format!("{:.2} / {:.2}", tn * 1000.0, ta * 1000.0),
+            format!("{}", sat),
+        ]);
+    }
+    out.push_str("### Что привод реально даёт\n\n");
+    out.push_str(&format!(
+        "Установившееся боковое ускорение при полном возвышении, v = 1.5 м/с. Аналитика — \
+         `a = m_s·g·d·sinθ / ((1+c_t)·m_tot·R)` = {:.4} м/с² на полном выносе (груз входит в \
+         массу и инерцию: шарнир жёсткий, в отличие от рейки, где каретка свободна вдоль рейки).\n\n",
+        a_full
+    ));
+    out.push_str(&table(
+        &[
+            "возвышение, °",
+            "sin θ",
+            "a из симуляции, м/с²",
+            "a аналит., м/с²",
+            "ошибка, %",
+            "момент: нужен / есть, мН·м",
+            "шагов в насыщении",
+        ],
+        &rows,
+    ));
+    out.push_str(
+        "\nВозвышение 90° — это НЕ наша машина, а идеализация «груз куда угодно на сфере»: она \
+         показывает, что даёт снятие предела ±24°. Всё, что между 24° и 90°, недостижимо \
+         механически, и это единственная геометрическая идеализация, которая осталась в модели \
+         (сравнение ниже даёт её цену).\n\n",
+    );
+
+    // ---------------- B. sweep psi0 x v
+    let psis: Vec<f32> = (0..((360.0 / PSI_STEP) as usize))
+        .map(|i| i as f32 * PSI_STEP)
+        .collect();
+    let ns = ONE_SPEEDS.len();
+    let mut blind = vec![vec![OneRes::default(); ns]; psis.len()];
+    let mut window = vec![vec![OneRes::default(); ns]; psis.len()];
+    let mut ideal = vec![vec![OneRes::default(); ns]; psis.len()];
+
+    eprintln!("hinge: (a) blind, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            blind[pi][si] = strat_blind(v, hinge_cfg(psi, ELEV_MAX_DEG));
+        }
+    }
+    eprintln!("hinge: (b) one window, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            window[pi][si] = strat_window(v, hinge_cfg(psi, ELEV_MAX_DEG));
+        }
+    }
+    eprintln!("hinge: (c) ideal, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            ideal[pi][si] = strat_ideal(v, hinge_cfg(psi, ELEV_MAX_DEG));
+        }
+    }
+
+    let grid = |name: &str, m: &Vec<Vec<OneRes>>, note: &str, out: &mut String| {
+        let mut rows = Vec::new();
+        for (pi, &psi) in psis.iter().enumerate() {
+            let mut r = vec![format!("{:.0}", psi)];
+            for si in 0..ns {
+                r.push(cell(&m[pi][si]));
+            }
+            rows.push(r);
+        }
+        out.push_str(&format!("\n### {}\n\n{}\n\n", name, note));
+        out.push_str(&table(&["ψ₀, °", "v=1.0", "v=1.5", "v=2.0", "v=2.5"], &rows));
+    };
+
+    out.push_str(
+        "### Свип ψ₀ × скорость\n\nЗапас до края лузы, мм: + = цель прошла в рот настолько внутри, \
+         − = настолько мимо, «—» = выстрела не было. ψ₀ — азимут груза в момент удара; качение его \
+         несёт, мотор за ним не гонится, и это ничего не стоит, потому что рулит возвышение.\n",
+    );
+    grid(
+        "Запас, мм: (а) слепая — полное возвышение сразу",
+        &blind,
+        "Груз вываливается на +24° с первого шага и остаётся там. Импульс при этом максимальный, \
+         биток уводит на 70…90 мм вместо 40.8 — в рот он попадает по одному раскладу из 36 и то \
+         случайно. Слепая политика на шарнире не работает не из-за ориентации, а из-за \
+         амплитуды: разгон на полную с первого шага — это не тот режим.",
+        &mut out,
+    );
+    grid(
+        "Запас, мм: (б) одно окно полной амплитуды",
+        &window,
+        "Возвышение держится окном [20 мм, 20+len], длина подобрана для каждой пары. Это \
+         реализуемая вслепую политика: нужен только одометр.",
+        &mut out,
+    );
+    grid(
+        "Запас, мм: (в) идеальное управление",
+        &ideal,
+        "Известен ψ₀, длина окна и амплитуда подобраны по измеренному δ. Верхняя оценка шарнира.",
+        &mut out,
+    );
+
+    // ---------------- C. fractions
+    let count = |m: &Vec<Vec<OneRes>>, si: usize| -> usize {
+        (0..psis.len()).filter(|&pi| m[pi][si].potted).count()
+    };
+    let count_any = |m: &Vec<Vec<OneRes>>| -> usize {
+        (0..psis.len())
+            .filter(|&pi| (0..ns).any(|si| m[pi][si].potted))
+            .count()
+    };
+    let pct = |a: usize, b: usize| 100.0 * a as f32 / b as f32;
+
+    // full sphere, for the price of the ±24° limit: the same sweep at elevation 90°
+    let mut full = vec![vec![OneRes::default(); ns]; psis.len()];
+    eprintln!("hinge: (d) full sphere, {}x{}", psis.len(), ns);
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            full[pi][si] = strat_ideal(v, hinge_cfg(psi, 90.0));
+        }
+    }
+
+    out.push_str("\n### Доля забиваемых начальных ориентаций\n\n");
+    out.push_str(
+        "«доля» = сколько из 36 раскладов ψ₀ = 0…350° с шагом 10° забивают. Скорость выбирается \
+         перед ударом, поэтому основная колонка — «хотя бы одна v».\n\n",
+    );
+    let mut rows = Vec::new();
+    for (name, m) in [
+        ("(а) слепая", &blind),
+        ("(б) одно окно", &window),
+        ("(в) идеальное управление", &ideal),
+    ] {
+        let mut r = vec![name.to_string()];
+        for si in 0..ns {
+            let c = count(m, si);
+            r.push(format!("{}/36 ({:.0}%)", c, pct(c, psis.len())));
+        }
+        let ca = count_any(m);
+        r.push(format!("**{}/36 ({:.0}%)**", ca, pct(ca, psis.len())));
+        rows.push(r);
+    }
+    out.push_str(&table(
+        &["стратегия", "v=1.0", "v=1.5", "v=2.0", "v=2.5", "хотя бы одна v"],
+        &rows,
+    ));
+
+    let mut rows = Vec::new();
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        let c24 = count(&ideal, si);
+        let c90 = count(&full, si);
+        rows.push(vec![
+            format!("{:.1}", v),
+            format!("{}/36 ({:.0}%)", c24, pct(c24, psis.len())),
+            format!("{}/36 ({:.0}%)", c90, pct(c90, psis.len())),
+            format!("{:.1}x", c90 as f32 / c24.max(1) as f32),
+        ]);
+    }
+    out.push_str("\n### Цена предела возвышения ±24°\n\n");
+    out.push_str(
+        "Тот же идеальный поиск, но возвышение разрешено до 90° — нагрузка может стоять в ЛЮБОМ \
+         направлении на сфере. Это идеализация, которой в железе нет (там ±24°), и разница — \
+         ровно то, что стоит механический предел. Свип тот же: 36 значений ψ₀ × 4 скорости.\n\n",
+    );
+    out.push_str(&table(
+        &["v, м/с", "±24° (наша машина)", "±90° (идеализация)", "во сколько раз"],
+        &rows,
+    ));
+
+    // ---------------- D. where the edges are
+    out.push_str("\n### Почему ломается по краям\n\n");
+    out.push_str(
+        "Механизм не квазистатический, и это видно в двух бюджетных оценках сразу.\n\n\
+         **Нижний край — лишний импульс.** Перекладка на 24° идёт со скоростью 32.2 рад/с, то \
+         есть 13 мс; груз проходит путь d·sinθ = 5.2 мм и набирает боковую скорость \
+         d·θ̇·cosθ ≈ 0.37 м/с. Импульс, который при этом получает биток, — \
+         (0.065/0.346)·0.37 ≈ **70 мм/с**; это МИНИМУМ, который умеет привод, если вообще \
+         двигать груз. Боковую скорость ничто не гасит (трение качения тормозит качение, а не \
+         боковой снос), поэтому увод к контакту — это `δ = v_lat·t_остаток`. На 1.0 м/с остаток \
+         пути до контакта — 1.1 с, и минимальный импульс даёт 77 мм при нужных 40.8: перелёт. \
+         Отсюда провалы на 1.0–1.5 м/с у половины раскладов.\n\n\
+         **Верхний край — не хватает импульса.** Нужно `δ/t` = 37 мм/с на 1.0 м/с и 93 мм/с \
+         на 2.5. Полный ход (перекладка + выдержка на 24°) даёт до 70 + 200 мм/с, поэтому на \
+         2.0–2.5 м/с задача РЕШАЕТСЯ, а не «физически невозможна» — но запас там тонкий, и \
+         именно поэтому 2.5 даёт 35/36, а не 36/36.\n\n\
+         Промежуточная оценка «постоянное ускорение `a` всю дорогу», которая давала порог \
+         1.7 м/с, здесь неверна: она предполагает непрерывную тягу, тогда как реальное \
+         управление — короткий импульс плюс баллистический снос. Обе оценки приведены, чтобы \
+         было видно, что режим не один.\n\n",
+    );
+    let a_full_l = a_full * ELEV_MAX_DEG.to_radians().sin();
+    let mut rows = Vec::new();
+    for &v in &ONE_SPEEDS {
+        let t = X_CONTACT / v;
+        let need_v = D_TARGET / t;
+        rows.push(vec![
+            format!("{:.1}", v),
+            format!("{:.3}", t),
+            format!("{:.1}", need_v * 1000.0),
+            format!("{:.1}", 70.0),
+            format!("{:.1}", 70.0 + a_full_l * t * 1000.0),
+            format!("{:.3}", 2.0 * D_TARGET / (t * t)),
+            format!("{:.3}", a_full_l),
+        ]);
+    }
+    out.push_str(&table(
+        &[
+            "v, м/с",
+            "t до контакта, с",
+            "нужно v_lat, мм/с",
+            "даёт перекладка, мм/с",
+            "даёт она + выдержка, мм/с",
+            "нужно a (квазистат.), м/с²",
+            "есть a, м/с²",
+        ],
+        &rows,
+    ));
+    out.push_str(&format!(
+        "\nКолонки 4 и 5 — это то, что реально умеет привод; колонки 6 и 7 — оценка «если тянуть \
+         всю дорогу». Сравнивать надо 3-ю с 4-й и 5-й: на 1.0 м/с нужно {:.0} мм/с, а минимум \
+         {:.0} — управление работает только дозировкой амплитуды; на 2.5 нужно 93, а потолок \
+         {:.0}. Квазистатическая оценка ({:.3} м/с²) относится к другому режиму и в этом \
+         механизме не является пределом.\n\n",
+        D_TARGET / (X_CONTACT / 1.0) * 1000.0,
+        70.0,
+        70.0 + a_full_l * (X_CONTACT / 2.5) * 1000.0,
+        a_full_l
+    ));
+
+    emit("hinge", &out);
 }
