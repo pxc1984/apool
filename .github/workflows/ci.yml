@@ -1,0 +1,72 @@
+# CI проекта. Раннеры — GitHub Actions: единственный remote репозитория —
+# github.com/pxc1984/apool, поэтому workflow живёт здесь, а не в Forgejo
+# (.forgejo/workflows/ понадобился бы только при переносе в git.cu3rd.ru;
+# правила те же, меняется каталог и имя раннера).
+#
+# Два джоба, оба дешёвые (~1–2 мин):
+#   python — тесты модели и сверка артефактов с исходниками;
+#   rust   — cargo test симуляции в sim/.
+#
+# Lean в CI НЕ гоняется сознательно: `lake build` тянет кэш mathlib на 7.8 ГБ и
+# 18457 jobs — это десятки минут и гигабайты диска ради проверки, которая меняется
+# раз в итерацию. Формальная модель проверяется локально (`make lean`), её числа
+# защищены tests/test_lean.py, а те — в CI.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    name: python (тесты, артефакты)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # cairosvg рисует PDF через системный libcairo; DejaVu — шрифты листов.
+      - name: "системные зависимости (libcairo, шрифты)"
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libcairo2 fonts-dejavu-core
+
+      - name: "uv"
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # --locked: если uv.lock разъехался с pyproject.toml, джоб падает здесь,
+      # а не через полгода у того, кто поставит окружение по README.
+      - name: "окружение по лок-файлу"
+        run: uv sync --extra fig --locked
+
+      - name: "тесты модели"
+        run: make -s test
+
+      # SVG печатает наш же код — расхождение здесь всегда ошибка.
+      - name: "артефакты: SVG"
+        run: make -s verify-svg
+
+      # PDF встраивает шрифты через libcairo, и его байты зависят от версии
+      # cairo/fontconfig на раннере, даже когда код не менялся. Поэтому здесь это
+      # сигнал, а не ворота: красным становится только код, разошедшийся с SVG.
+      # Локально `make verify` проверяет и PDF — на той машине, где он собран.
+      - name: "артефакты: PDF (сигнал, не ворота)"
+        continue-on-error: true
+        run: |
+          make -s verify-pdf || {
+            echo "::warning::PDF разъехались с исходниками: другая libcairo/шрифты на раннере"
+            git diff --stat -- fig/
+          }
+
+  rust:
+    name: rust (симуляция)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Тулчейн берётся из rust-toolchain.toml (rustup на раннере доставит сам),
+      # профиль сборки и jobs=4 — из корневого Cargo.toml / .cargo/config.toml.
+      - name: "cargo test"
+        run: cargo test --release --locked

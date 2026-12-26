@@ -1,0 +1,31 @@
+# Единый стиль файлов. Не линтер: то, что редакторы и git не должны спорить.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{py,pyi,rs}]
+indent_size = 4
+
+[*.{toml,yml,yaml,json}]
+indent_size = 2
+
+[*.lean]
+indent_size = 2
+
+[*.md]
+# в markdown два пробела в конце строки — перенос, а не мусор
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab
+
+# артефакты fig/ генерируются — их форматирование не наше дело
+[fig/*]
+insert_final_newline = unset
+trim_trailing_whitespace = unset
