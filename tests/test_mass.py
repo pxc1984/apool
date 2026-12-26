@@ -487,21 +487,39 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertLessEqual(tol[0], win[0])
                 self.assertLessEqual(win[1], tol[1])
 
-    def test_speed_limit_follows_feasible_criterion(self):
+    def test_speed_ceiling_follows_feasible_criterion(self):
         for s in BOTH:
             s_m, b_mm = mass.speed_limit_geometry(s)
             with self.subTest(article=s.key):
                 self.assertAlmostEqual(s_m, s.table_L_mm / 3000.0, places=12)
                 self.assertAlmostEqual(b_mm, mass.far_offset_mm(s), places=12)
-                v = mass.speed_limit_mps(s)
+                v = mass.speed_ceiling_mps(s)
                 self.assertAlmostEqual(
                     v, math.sqrt(500.0 * mass.accel_mps2(s) * s_m ** 2 / b_mm),
                     places=12)
                 # на границе критерий b ≤ 500·a·s²/v² обращается в равенство
                 cap = 500.0 * mass.accel_mps2(s) * s_m ** 2 / v ** 2
                 self.assertAlmostEqual(cap, b_mm, places=9)
-        self.assertAlmostEqual(mass.speed_limit_mps(P.PYR68), 3.040, places=3)
-        self.assertAlmostEqual(mass.speed_limit_mps(P.POOL57), 2.485, places=3)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.PYR68), 3.040, places=3)
+        self.assertAlmostEqual(mass.speed_ceiling_mps(P.POOL57), 2.485, places=3)
+
+    def test_speed_estimate_is_below_ceiling_by_sim_ratio(self):
+        """Рабочая оценка = потолок · sqrt(0.664) и она НИЖЕ потолка.
+
+        Поправка 0.664 — из таблицы C sim/results.md (2.0 м/с: 99.9/149.4,
+        2.5 м/с: 63.0/95.6). Тест держит и число, и знак: оценка не может
+        оказаться выше потолка, иначе это снова «предел шара» из идеального
+        управления.
+        """
+        self.assertAlmostEqual(mass.SIM_OFFSET_RATIO, 0.664, places=3)
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                est = mass.speed_estimate_mps(s)
+                ceil = mass.speed_ceiling_mps(s)
+                self.assertAlmostEqual(est, ceil * math.sqrt(0.664), places=12)
+                self.assertLess(est, ceil)
+        self.assertAlmostEqual(mass.speed_estimate_mps(P.PYR68), 2.477, places=3)
+        self.assertAlmostEqual(mass.speed_estimate_mps(P.POOL57), 2.025, places=3)
 
 
 if __name__ == "__main__":

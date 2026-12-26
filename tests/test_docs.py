@@ -94,7 +94,7 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 2.79
                 "$70",
                 f"{mass.far_offset_mm(P.PYR68):.1f} мм",                 # 40.8
-                f"{mass.speed_limit_mps():.3f} м/с",                    # 3.040 — из модели
+                f"{mass.speed_ceiling_mps():.3f} м/с",                  # 3.040 — потолок по тяге
             ],
             design: [
                 f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 259
@@ -114,7 +114,7 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.far_offset_mm(P.PYR68):.1f} мм",
                 f"{mass.offset_tolerance_mm(P.PYR68)[0]:.2f}, "
                 f"{mass.offset_tolerance_mm(P.PYR68)[1]:.2f}",         # 39.40, 42.17
-                f"{mass.speed_limit_mps():.3f}",                        # 3.040
+                f"{mass.speed_ceiling_mps():.3f}",                      # 3.040
             ],
         }
         for doc, values in checks.items():

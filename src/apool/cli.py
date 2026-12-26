@@ -129,8 +129,12 @@ def report():
     add("")
     add("  ПРЕДЕЛ СКОРОСТИ (одно место расчёта: b ≤ 500·a·s²/v²)")
     s_m, b_mm = mass.speed_limit_geometry(act)
-    add(f"  s = {s_m*1000:.0f} мм (L/3), b_треб = {b_mm:.1f} мм (6R/5), "
-        f"a = {mass.accel_mps2(act):.3f} м/с² -> v_max = {mass.speed_limit_mps(act):.3f} м/с")
+    add(f"  s = {s_m*1000:.0f} мм (L/3), b_треб = {b_mm:.1f} мм (2R·y при e=0), "
+        f"a = {mass.accel_mps2(act):.3f} м/с²")
+    add(f"  потолок по тяге (100% тяги на всём подходе, недостижим) "
+        f"{mass.speed_ceiling_mps(act):.3f} м/с")
+    add(f"  рабочая оценка по симуляции (·sqrt({mass.SIM_OFFSET_RATIO:.3f})) "
+        f"{mass.speed_estimate_mps(act):.3f} м/с")
     add(f"  сверка: при 1.00 м/с смещение за путь {mass.correction_at_speed_mm(act):.0f} мм "
         f"(допуск {b_mm:.1f}); до допуска хватает пути "
         f"{mass.path_to_required_m(act):.2f} м")
