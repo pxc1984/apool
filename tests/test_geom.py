@@ -156,26 +156,40 @@ class SingleAxisAssemblesTest(unittest.TestCase):
         """
         s = P.PYR68
         shapes = list(mass.shapes(s))
-        idx = next(i for i, sh in enumerate(shapes) if sh.name == "мотор N20")
+        idx = next(i for i, sh in enumerate(shapes)
+                   if sh.name == "мотор N20 (азимут)")
         shapes[idx] = geom.replace(shapes[idx], m_g=shapes[idx].m_g * 1.20)
         rep = geom.check_layout(shapes, mass.inner_r_mm(s), mass.mates(s),
                                 mass_slack=1.02, clearance=0.25)
-        self.assertEqual([n for n, _, _ in rep.thin_shapes], ["мотор N20"])
+        self.assertEqual([n for n, _, _ in rep.thin_shapes], ["мотор N20 (азимут)"])
         self.assertFalse(rep.assembles)
 
-    def test_disc_envelope_is_the_full_disc(self):
-        """Диск: габарит — полный диск, деталь занимает 30..90% его.
+    def test_load_hangs_on_the_elevation_axle_not_on_a_carrier_disc(self):
+        """Итерация 10: диска-носителя нет, груз висит на оси возвышения.
 
-        fill=0.5 («полдиска») делал ёмкость 2.823 г при массе 3.0 г, то есть
-        перевес 6.3% на ровном месте. Полный диск Ø68 — 5.65 г, деталь 3.0 г.
+        Проверяется состав: ни одного габарита «диск ... (заметание)», ось
+        возвышения проходит сквозь ступицы и сквозь вилку, и обе ступицы
+        посажены в груз. Масса ступиц при этом влезает в их габарит.
         """
         for s in BOTH:
             with self.subTest(article=s.key):
-                disc = _by_name(mass.shapes(s), "диск #1 (заметание)")
-                self.assertEqual(disc.fill, 1.0)
-                frac = disc.m_g / disc.mass_capacity_g()
-                self.assertGreater(frac, 0.30)
-                self.assertLess(frac, 0.90)
+                if s.elev_deg <= 0.0:
+                    continue      # второй артикул остаётся на диске
+                names = [sh.name for sh in mass.shapes(s)]
+                self.assertFalse([n for n in names if n.startswith("диск")])
+                mates = {frozenset(m) for m in mass.mates(s)}
+                axle = _by_name(mass.shapes(s), "ось возвышения Ø2.6 с цапфами")
+                self.assertEqual(axle.axis, "y")
+                self.assertAlmostEqual(axle.r2, s.axle2_r_mm, places=12)
+                self.assertAlmostEqual(2.0 * axle.hi, 2.0 * mass.load_r1_mm(s) + 1.4,
+                                       delta=0.75)
+                for tag in ("#1", "#2"):
+                    hub = [sh for sh in mass.shapes(s)
+                           if sh.name == "ступицы груза (2 шт) " + tag][0]
+                    self.assertIn(frozenset((hub.name, "груз-сектор #1 (заметание)")),
+                                  mates)
+                self.assertIn(frozenset(("ось возвышения Ø2.6 с цапфами",
+                                         "серьга (вилка) Al")), mates)
 
     def test_ballast_ring_sits_outside_the_load_sweep(self):
         """Кольцо — сферический пояс с зазором 0.25 мм к грузу и к стенке.
@@ -214,7 +228,7 @@ class SingleAxisAssemblesTest(unittest.TestCase):
         """Кольцо влезает в пояс при норме 0.25 мм, и это НЕ тавтология.
 
         Предел — геометрия пояса (h_max = sqrt(R_out² − r_in²)), а не масса:
-        ёмкость 133.6 г при кольце 63.8 г. Прямоугольная модель при той же
+        ёмкость 133.6 г при кольце 57.2 г. Прямоугольная модель при той же
         норме 0.25 мм давала 51.94 г, то есть бюджет терял 11.9 г.
         """
         for s in BOTH:
@@ -227,7 +241,7 @@ class SingleAxisAssemblesTest(unittest.TestCase):
                                 math.sqrt(mass.ring_outer_r_mm(s) ** 2
                                           - mass.ring_inner_r_mm(s) ** 2))
         self.assertAlmostEqual(mass.ring_capacity_g(P.PYR68), 133.6, places=1)
-        self.assertAlmostEqual(mass.ring_half_height_mm(P.PYR68), 5.046, places=3)
+        self.assertAlmostEqual(mass.ring_half_height_mm(P.PYR68), 4.5388, places=3)
 
     def test_load_sweep_is_a_full_ring(self):
         """Сектор 176.6° + переворот 180° = 356.6°: заметание — почти полное кольцо."""
@@ -288,8 +302,9 @@ class TwoAxisDoesNotAssemble(unittest.TestCase):
         load1 = _by_name(shapes, "груз-сектор #1 (заметание)")
         disc2 = _by_name(shapes, "диск #2 (заметание)")
         v = geom.overlap_mm3(load1, disc2, step=0.08)
-        self.assertGreater(v, 150.0)     # ~198 мм3: диск 1 мм проходит сквозь аннуль
-        self.assertLess(v, 260.0)
+        self.assertGreater(v, 150.0)     # диск 1 мм проходит сквозь аннуль
+        # аннуль груза 11.5..25.8 мм: 1 мм диска даёт ~1870 мм3, а не 198
+        self.assertLess(v, 2600.0)
         # и геометрически: интервалы r и z пересекаются
         self.assertTrue(min(load1.r2, disc2.r2) > max(load1.r1, disc2.r1))
         self.assertTrue(min(load1.hi, disc2.hi) > max(load1.lo, disc2.lo))

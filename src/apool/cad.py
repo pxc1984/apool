@@ -84,12 +84,27 @@ _RHO_MAT = {
 
 # имя детали в бюджете -> короткое ASCII-имя файла
 _SLUG = (
-    ("мотор", "motor"),
+    ("мотор N20 (азимут)", "motor-az"),
+    ("мотор N20 (возвышение)", "motor-el"),
     ("диск", "carrier"),
+    ("трубка азимута", "az-tube"),
+    ("кольцо-носитель", "carrier-plate"),
+    ("серьга", "yoke"),
+    ("ось возвышения", "elev-axle"),
+    ("ступицы", "load-hub"),
+    ("коническое колесо", "bevel-wheel"),
+    ("коническая шестерня", "bevel-pinion"),
+    ("подшипники MR63", "bearing-az"),
+    ("подшипники MR52", "bearing-el"),
+    ("энкодер AS5600 азимут", "encoder-az"),
+    ("энкодер AS5600 возвышение", "encoder-el"),
     ("ось", "shaft"),
     ("энкодер", "encoder"),
+    ("ячейка", "battery"),
     ("батарея", "battery"),
     ("плата", "pcb"),
+    ("провод, разъём, клей, крепёж (низ)", "wiring-low"),
+    ("провод, разъём, клей, крепёж (верх)", "wiring-high"),
     ("провод", "wiring"),
     ("кольцо Pb", "ballast-ring"),
     ("груз-сектор", "load-sector"),
@@ -103,11 +118,21 @@ _RULE = {
 }
 
 
+_SLUG_SEEN = {}
+
+
 def _slug(name, i):
-    for frag, slug in _SLUG:
+    """Имя файла тела: уникальное, иначе STEP-файлы и словари тел перетирают друг друга."""
+    slug = None
+    for frag, frag_slug in _SLUG:
         if frag in name:
-            return slug
-    return "part-%02d" % i
+            slug = frag_slug
+            break
+    if slug is None:
+        slug = "part-%02d" % i
+    n = _SLUG_SEEN.get(slug, 0)
+    _SLUG_SEEN[slug] = n + 1
+    return slug if n == 0 else "%s-%d" % (slug, n + 1)
 
 
 def _mat_for(rho, fallback="MISC"):
@@ -225,6 +250,7 @@ class Body:
 
 def _load_bodies(s):
     """Тела вращающейся группы из габаритов `mass.shapes()`."""
+    _SLUG_SEEN.clear()
     t_load = mass.load_t_mm(s)
     r_hub = mass.load_r1_mm(s)          # внутренний радиус груза = радиус ступицы
     out = []
@@ -270,8 +296,14 @@ def _load_bodies(s):
                             sh.rho, sh.m_g, lo=sh.lo, hi=sh.hi, a0=sh.a0,
                             a1=sh.a1, b0=sh.b0, b1=sh.b1))
         elif sh.kind == "annulus":
+            # Кольцо с долей заполнения — равномассовый полый цилиндр: площадь
+            # материала fill·(r2²−r1²) даёт r1' = √(r2² − fill·(r2²−r1²)).
+            # Иначе геометрическая масса тела (16.1 г) вдвое больше бюджета
+            # (10.0 г): внутри габарита мотора половина объёма — воздух.
+            area = sh.r2 ** 2 - sh.r1 ** 2
+            r1 = math.sqrt(max(0.0, sh.r2 ** 2 - sh.fill * area))
             out.append(Body(slug, name, sh.src or name, sh.body, "tube", _mat_for(sh.rho),
-                            sh.rho, sh.m_g, lo=sh.lo, hi=sh.hi, r1=sh.r1, r2=sh.r2))
+                            sh.rho, sh.m_g, lo=sh.lo, hi=sh.hi, r1=r1, r2=sh.r2))
         else:
             raise ValueError("нет правила для габарита %r" % name)
     return out
@@ -427,7 +459,13 @@ def verify(bs, spec=None):
 def com_shift_mm(spec=None):
     """Осевой сдвиг ЦМ от посадки носителя под грузом, г·мм / M, мм.  [выведено]"""
     s = P.ACTIVE if spec is None else spec
-    b = [x for x in _load_bodies(s) if x.slug == "carrier"][0]
+    # У 2-DOF шарнира диска-носителя нет: груз висит на оси возвышения прямо в
+    # экваториальной плоскости, поэтому осевого сдвига от посадки не остаётся.
+    # Остаточный осевой разбаланс считает mass.unbalance_vector_gmm (Uz).
+    carriers = [x for x in _load_bodies(s) if x.slug == "carrier"]
+    if not carriers:
+        return 0.0
+    b = carriers[0]
     z_mass = 0.5 * (b.lo + b.hi)                 # ЦМ диска в модели, мм
     return b.mass_g() * z_mass / s.M_g
 

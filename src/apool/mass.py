@@ -4,8 +4,10 @@
 константы. Считаются оба шара:
 
 * `pool57` — регулярный пул Ø57.15 / 170 г, одна ось, оболочка Al 4 мм;
-* `pyr68`  — русский бильярд Ø68 / 281 г, ДВЕ оси, оболочка фенопласт 1.5 мм
-  + Al 2.5 мм. Это основной артикул с итерации 05.
+* `pyr68`  — русский бильярд Ø68 / 281 г, ОДИН груз на 2-DOF шарнире
+  (азимут 360° + возвышение ±24°), оболочка фенопласт 1.5 мм + Al 2.5 мм.
+  Это основной артикул с итерации 10; схема `PYR68_2AX` (два груза в двух
+  плоскостях) остаётся отозванной.
 
 Что исправлено против итерации 04 (ревью it4)
 ---------------------------------------------
@@ -528,6 +530,10 @@ def dead_zone_deg(spec=None):
     к рысканию (труба и ось поворачиваются вместе), поэтому довернуть его нечем:
     ни фаза груза, ни мотор его не меняют (ревью it7, находка 1).
     """
+    if _spec(spec).elev_deg > 0.0:
+        # Шарнир: второе направление ловится возвышением, а не ориентацией
+        # трубы, поэтому мёртвая зона — не формула, а перебор поз.
+        return hinge_dead_zone_deg(spec)
     ratio = min(1.0, far_offset_mm(spec) / SIM_ALONG_AXIS_MM)
     return 90.0 - math.degrees(math.acos(ratio))
 
@@ -537,6 +543,8 @@ def pose_coverage(spec=None):
 
     Одна ось отказывает не «в одном направлении», а в полосе ±`dead_zone_deg`
     вокруг перпендикуляра: 2·11.6° = 23.2° из 180°, то есть 12.9% поз.
+    У шарнира (elev_deg > 0) `dead_zone_deg` возвращает 0, и покрытие — 1.0:
+    это результат перебора 720 направлений, а не подстановка в формулу.
     """
     return 1.0 - 2.0 * dead_zone_deg(spec) / 180.0
 
@@ -930,15 +938,75 @@ _ROT_PARTS = {
     "ось #1 и подшипники": (1, "z"),
     "диск #2 Al 1.0 мм": (2, "x"),
     "ось #2 и подшипники": (2, "x"),
+    # 2-DOF шарнир: каретка азимута (rot1) и группа возвышения (rot2).
+    "трубка азимута Al": (1, "z"),
+    "подшипники MR63 азимута": (1, "z"),
+    "кольцо-носитель азимута Al": (1, "z"),
+    "серьга (вилка) Al": (1, "z"),
+    "мотор N20 (возвышение)": (1, "z"),
+    "коническая шестерня Ø5": (1, "z"),
+    "энкодер AS5600 возвышение": (1, "z"),
+    "ось возвышения Ø2.6 с цапфами": (2, "y"),
+    "ступицы груза (2 шт)": (2, "y"),
+    "коническое колесо Ø5": (2, "y"),
 }
+
+# Детали, чей габарит — НЕ из `PART_SHAPES`, а из модели:
+#   диск-носитель  — полный диск (заметание), лежит под сектором;
+#   ось/подшипники — гладкий вал r 0..3 в центре.
+_DISC_PARTS = ("диск-носитель Al 1.0 мм", "диск #1 Al 1.0 мм", "диск #2 Al 1.0 мм")
+_AXLE_PARTS = ("ось и 2 подшипника MR63", "ось #1 и подшипники",
+               "ось #2 и подшипники")
+
+# Посадки шарнира: что физически стоит в чём (подшипник в гнезде вилки, цапфа
+# в подшипнике, колесо в зацеплении с шестернёй, ступица в лунке груза).
+_HINGE_MATES = (
+    # --- внутри каретки (rot1): вал азимута -> паук -> стойки -> вилка
+    ("трубка азимута Al", "кольцо-носитель азимута Al"),
+    ("трубка азимута Al", "подшипники MR63 азимута"),
+    ("подшипники MR63 азимута", "кольцо-носитель азимута Al"),
+    ("кольцо-носитель азимута Al", "серьга (вилка) Al"),
+    # --- подшипники возвышения запрессованы в стойки вилки
+    ("серьга (вилка) Al", "подшипники MR52 возвышения (2 шт)"),
+    ("кольцо-носитель азимута Al", "подшипники MR52 возвышения (2 шт)"),
+    # --- цапфа проходит через отверстие вилки (это и есть подшипниковый узел)
+    ("серьга (вилка) Al", "ось возвышения Ø2.6 с цапфами"),
+    # --- энкодер возвышения стоит на задней крышке мотора возвышения
+    ("мотор N20 (возвышение)", "энкодер AS5600 возвышение"),
+    # --- группа возвышения (rot2): ось -> колесо -> ступицы -> груз
+    ("ось возвышения Ø2.6 с цапфами", "коническое колесо Ø5"),
+    ("ось возвышения Ø2.6 с цапфами", "ступицы груза (2 шт)"),
+    ("ступицы груза (2 шт)", "груз-сектор #1 (заметание)"),
+    ("ось возвышения Ø2.6 с цапфами", "груз-сектор #1 (заметание)"),
+    # --- зацепление и посадка цапфы в подшипник
+    ("ось возвышения Ø2.6 с цапфами", "подшипники MR52 возвышения (2 шт)"),
+    ("коническое колесо Ø5", "коническая шестерня Ø5"),
+    ("ось возвышения Ø2.6 с цапфами", "коническая шестерня Ø5"),
+)
+
+
+def _part_descs(s, p):
+    """Габариты одной детали: список (body, axis, lo, hi, section, fill, rho).
+
+    У детали может быть НЕСКОЛЬКО габаритов (две цапфы, две ступицы, два
+    жгута) — тогда в `P.PART_SHAPES` лежит кортеж кортежей.
+    """
+    desc = (P.SHAPE_OVERRIDES.get(s.key, {}).get(p.name)
+            or P.PART_SHAPES.get(p.name))
+    if desc is None:
+        raise KeyError("у детали %r нет габарита в P.PART_SHAPES" % p.name)
+    if desc and isinstance(desc[0], tuple):
+        return tuple(desc)
+    return (desc,)
 
 
 def shapes(spec=None):
     """Габариты сборки артикула: tuple[geom.Prism].  [выведено]
 
     Вращающиеся детали задаются ГАБАРИТОМ ЗАМЕТАНИЯ: груз обязан пройти 180°,
-    диск — полный оборот, поэтому у груза кольцо полное (сектор 176.6° + 180°
-    = 356.6°), у носителя — полный диск. Масса сверяется долей заполнения.
+    каретка азимута — полный оборот, поэтому у груза кольцо полное (сектор
+    176.6° + 180° = 356.6°), у каретки — тело вращения. Масса сверяется долей
+    заполнения.
     """
     s = _spec(spec)
     t = load_t_mm(s)
@@ -953,47 +1021,43 @@ def shapes(spec=None):
                               -t / 2.0, t / 2.0, "annulus", r1=r1, r2=r2,
                               fill=1.0, m_g=2.0 * load_mass_g(s), rho=P.MS_MASS_RHO))
     for p in s.parts:
-        if p.name in _ROT_PARTS:
-            num, axis = _ROT_PARTS[p.name]
+        if p.name in _DISC_PARTS:
+            num = _ROT_PARTS[p.name][0]
             body = "rot%d" % num
-            if "диск" in p.name:
-                # Носитель — сплошной круг толщиной 1 мм; его габарит заметания
-                # совпадает с кругом, а не является половинным сектором.
-                # Габарит — ПОЛНЫЙ диск 1 мм: 5.65 г у Ø68 и 3.77 г у Ø57.15.
-                # Деталь 3.0 г — это 53% и 80% габарита (облегчающие окна), и
-                # сверка массы идёт по 1.02 от полного диска, а не от «полдиска»
-                # fill=0.5, из-за которого 3.0 г выглядели перевесом 6.3%
-                # (ревью it7, находка 4).
-                out.append(geom.Prism("диск #%d (заметание)" % num, body, axis,
-                                      -0.5, 0.5, "annulus", r1=0.0, r2=r2,
-                                      fill=1.0, m_g=p.m_g, rho=P.AL_RHO,
-                                      src=p.name))
-            else:
-                out.append(geom.Prism("ось #%d" % num, body, axis,
-                                      -inner_r_mm(s) + 1.5, 3.0,
-                                      "annulus", r1=0.0, r2=3.0, fill=0.42,
-                                      m_g=p.m_g, rho=P.TUBE_RHO, src=p.name,
-                                      slack=1.15))
+            # Носитель — сплошной круг толщиной 1 мм; его габарит заметания
+            # совпадает с кругом, а не является половинным сектором.
+            out.append(geom.Prism("диск #%d (заметание)" % num, body, "z",
+                                  -0.5, 0.5, "annulus", r1=0.0, r2=r2,
+                                  fill=1.0, m_g=p.m_g, rho=P.AL_RHO,
+                                  src=p.name))
             continue
-        desc = (P.SHAPE_OVERRIDES.get(s.key, {}).get(p.name)
-                or P.PART_SHAPES.get(p.name))
-        if desc is None:
-            raise KeyError("у детали %r нет габарита в P.PART_SHAPES" % p.name)
-        body, axis, lo, hi, section, fill, rho = desc
-        # Детали из PART_SHAPES — [дано]: масса из паспорта, габарит оценочный,
-        # поэтому сверка массы идёт с допуском 1.15. Детали, чья масса ВЫВЕДЕНА
-        # из геометрии (диск, груз, кольцо), проверяются по 1.02.
-        if section[0] == "rect":
-            out.append(geom.Prism(p.name, body, axis, lo, hi, "rect",
-                                  a0=section[1], a1=section[2],
-                                  b0=section[3], b1=section[4],
-                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name,
+        if p.name in _AXLE_PARTS:
+            num = _ROT_PARTS[p.name][0]
+            body = "rot%d" % num
+            out.append(geom.Prism("ось #%d" % num, body, "z",
+                                  -inner_r_mm(s) + 1.5, 3.0,
+                                  "annulus", r1=0.0, r2=3.0, fill=0.42,
+                                  m_g=p.m_g, rho=P.TUBE_RHO, src=p.name,
                                   slack=1.15))
-        else:
-            out.append(geom.Prism(p.name, body, axis, lo, hi, "annulus",
-                                  r1=section[1], r2=section[2],
-                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name,
-                                  slack=1.15))
+            continue
+        descs = _part_descs(s, p)
+        for k, desc in enumerate(descs):
+            body, axis, lo, hi, section, fill, rho = desc
+            name = p.name if len(descs) == 1 else "%s #%d" % (p.name, k + 1)
+            # Детали из PART_SHAPES — [дано]: масса из паспорта, габарит
+            # оценочный, поэтому сверка массы идёт с допуском 1.15. Детали,
+            # чья масса ВЫВЕДЕНА из геометрии (диск, груз, кольцо), — по 1.02.
+            if section[0] == "rect":
+                out.append(geom.Prism(name, body, axis, lo, hi, "rect",
+                                      a0=section[1], a1=section[2],
+                                      b0=section[3], b1=section[4],
+                                      fill=fill, m_g=p.m_g / len(descs), rho=rho,
+                                      src=p.name, slack=1.15))
+            else:
+                out.append(geom.Prism(name, body, axis, lo, hi, "annulus",
+                                      r1=section[1], r2=section[2],
+                                      fill=fill, m_g=p.m_g / len(descs), rho=rho,
+                                      src=p.name, slack=1.15))
     # кольцо балласта: сферический пояс между r2 груза и стенкой полости,
     # зазор 0.25 мм с ОБЕИХ сторон по норме модели. Шов 1 мм вычтен, поэтому
     # кольцо не стоит на плоскости z=0, а начинается на ±0.5 мм от неё.
@@ -1020,7 +1084,11 @@ def shapes(spec=None):
 
 
 def mates(spec=None):
-    """Объявленные посадки: пары габаритов, которым стоять друг в друге можно."""
+    """Объявленные посадки: пары габаритов, которым стоять друг в друге можно.
+
+    Деталь с НЕСКОЛЬКИМИ габаритами (две цапфы, две ступицы) в `shapes()` даёт
+    имена `имя #1`, `имя #2`, поэтому пара разворачивается по вариантам.
+    """
     s = _spec(spec)
     out = []
     for i in range(s.axes):
@@ -1028,6 +1096,15 @@ def mates(spec=None):
         out.append(("груз-сектор #%d (заметание)" % num, "диск #%d (заметание)" % num))
         out.append(("ось #%d" % num, "диск #%d (заметание)" % num))
         out.append(("ось #%d" % num, "мотор N20" if s.axes == 1 else "мотор #%d N20" % num))
+    if s.elev_deg > 0.0:
+        variants = {}
+        for sh in shapes(s):
+            if sh.src:
+                variants.setdefault(sh.src, []).append(sh.name)
+        for a, b in _HINGE_MATES:
+            for x in variants.get(a) or (a,):
+                for y in variants.get(b) or (b,):
+                    out.append((x, y))
     return tuple(out)
 
 
@@ -1040,6 +1117,283 @@ def layout(spec=None, clearance_mm=0.25):
 def layout_ok(spec=None, clearance_mm=0.25):
     """True, если сборка собирается (для теста и отчёта)."""
     return layout(spec, clearance_mm).assembles
+
+
+# ---------------------------------------------------------------------------
+# 2-DOF ШАРНИР: заметание груза по возвышению, зазоры и тяга в любом направлении
+#
+# Груз висит на оси возвышения (вдоль y) и качается на ±elev_deg от
+# экваториальной плоскости; ось азимута (z) вращает каретку на 360°.
+# Для ГЕОМЕТРИИ важно не положение ЦМ, а ЗАМЕТАНИЕ плиты: при наклоне на θ
+# проекция плиты на экваториальную плоскость сжимается, кромка уходит внутрь
+# и может достать до деталей колонны. Поэтому воротник колонны (моторы,
+# кольца каретки) должен быть меньше, чем r_min(θ) − зазор.
+#
+# Для ТЯГИ важно, что ЦМ груза описывает сферу радиуса r_c: азимут задаёт
+# направление, возвышение — наклон ВНЕ плоскости каретки. Тяга идёт вдоль
+# горизонтальной проекции выноса, поэтому наклон на θ даёт долю sin θ в
+# направлении оси каретки — том самом, где одна ось даёт ровно ноль.
+
+def hinge_parts(spec=None):
+    """Детали второй степени свободы: tuple[Part] (серьга, ось, подшипники...)."""
+    s = _spec(spec)
+    out = []
+    for p in s.parts:
+        rot = _ROT_PARTS.get(p.name)
+        if rot is None:
+            continue
+        out.append(p)
+    return tuple(p for p in out if p.name in _ROT_PARTS)
+
+
+def hinge_mass_g(spec=None):
+    """Масса всего узла второй степени свободы, г: оси+цапфы+серьга+подшипники
+    +второй мотор+энкодер+коническая пара.  [выведено] из бюджета."""
+    s = _spec(spec)
+    names = ("мотор N20 (возвышение)", "серьга (вилка) Al",
+             "ось возвышения Ø2.6 с цапфами", "ступицы груза (2 шт)",
+             "коническое колесо Ø5", "коническая шестерня Ø5",
+             "подшипники MR52 возвышения (2 шт)", "энкодер AS5600 возвышение")
+    have = {p.name: p.m_g for p in s.parts}
+    return math.fsum(have[n] for n in names if n in have)
+
+
+def load_sweep_profile(spec=None, elev_deg=None, dz=0.25, n_theta=120):
+    """Профиль заметания груза при качании ±elev: ((z, rmin, rmax), ...).  [выведено]
+
+    Плита груза — аннуль r1..r2 толщиной t в плоскости xy (z — ось каретки).
+    Наклон на θ поворачивает её вокруг y. Точка с координатой z после поворота
+    лежит на плите, если существует θ ∈ [−elev, elev] и z-координата плиты
+    zl ∈ [−t/2, t/2] с x = (z − zl·cos θ)/sin θ, |(x, y)| ∈ [r1, r2].
+    Сектор 176.6° аппроксимируется полукольцом (переоценка на 1.9% площади:
+    заметание выходит шире, зазор — меньше, то есть проверка консервативна).
+
+    Возвращает возрастающий по z список (z, минимальный цилиндрический радиус
+    материала, максимальный цилиндрический радиус), мм.
+    """
+    s = _spec(spec)
+    elev = s.elev_deg if elev_deg is None else elev_deg
+    t = load_t_mm(s)
+    r1, r2 = load_r1_mm(s), load_r2_mm(s)
+    h = t / 2.0
+    th_max = math.radians(elev)
+    z_max = r2 * math.sin(th_max) + h * math.cos(th_max)
+    rows = []
+    nz = max(1, int(round(z_max / dz)))
+    for iz in range(nz + 1):
+        z = z_max * iz / nz
+        rmin, rmax = None, 0.0
+        for it in range(n_theta + 1):
+            th = th_max * it / n_theta
+            sin_th = math.sin(th)
+            if sin_th < 1e-9:
+                continue
+            for zl in (h, -h):
+                x = (z - zl * math.cos(th)) / sin_th
+                if x <= 0.0:
+                    continue
+                y = 0.0
+                if x < r1:
+                    y = math.sqrt(max(0.0, r1 * r1 - x * x))
+                if math.hypot(x, y) > r2 + 1e-9:
+                    continue
+                rho = math.hypot(x * math.cos(th) - zl * sin_th, y)
+                rmin = rho if rmin is None else min(rmin, rho)
+                rmax = max(rmax, rho)
+        if rmin is not None:
+            rows.append((z, rmin, rmax))
+    # плоская плита (θ = 0): полутолщина по обе стороны
+    for iz in range(max(1, int(round(h / dz))) + 1):
+        z = h * iz / max(1, int(round(h / dz)))
+        rows.append((z, r1, r2))
+        rows.append((-z, r1, r2))
+    rows.sort()
+    return tuple(rows)
+
+
+def _profile_slice(prof, z_lo, z_hi):
+    return [(z, rm, rx) for z, rm, rx in prof if z_lo - 1e-9 <= z <= z_hi + 1e-9]
+
+
+def hinge_clearance_mm(spec=None, elev_deg=None, prof=None):
+    """Зазор заметания груза до деталей сборки: (мм, имя ограничителя).  [выведено]
+
+    Для деталей ВНУТРИ воротника (кольца каретки, моторы, энкодеры) считается
+    `r_min(z) − r_детали`, для деталей СНАРУЖИ (кольцо Pb, плата, батарея) —
+    `r_детали_внутр − r_max(z)`. Посадки (цапфы в ступицах, ось в подшипниках)
+    пропускаются: они по определению стоят друг в друге.
+    """
+    s = _spec(spec)
+    elev = s.elev_deg if elev_deg is None else elev_deg
+    prof = load_sweep_profile(s, elev) if prof is None else prof
+    r2 = load_r2_mm(s)
+    mates_load = set()
+    for a, b in mates(s):
+        if a.startswith("груз-сектор"):
+            mates_load.add(b)
+        if b.startswith("груз-сектор"):
+            mates_load.add(a)
+    worst, who = float("inf"), ""
+    for sh in shapes(s):
+        if sh.name.startswith("груз-сектор"):
+            continue
+        if sh.name in mates_load or sh.name.startswith("кольцо Pb"):
+            continue
+        if sh.name.startswith("ступ") or sh.name.startswith("ось возвышения"):
+            continue
+        seg = _profile_slice(prof, sh.lo, sh.hi)
+        if not seg:
+            continue
+        rmin = min(rm for _, rm, _ in seg)
+        rmax = max(rx for _, _, rx in seg)
+        if sh.kind == "rect":
+            r_lo = math.hypot(min(abs(sh.a0), abs(sh.a1)),
+                              min(abs(sh.b0), abs(sh.b1)))
+            r_lo = 0.0
+            r_hi = math.hypot(max(abs(sh.a0), abs(sh.a1)),
+                              max(abs(sh.b0), abs(sh.b1)))
+        else:
+            r_lo, r_hi = sh.r1, sh.r2
+        if r_lo > r2:                      # деталь снаружи воротника
+            gap = r_lo - rmax
+        else:                              # деталь внутри воротника
+            gap = rmin - r_hi
+        if gap < worst:
+            worst, who = gap, sh.name
+    return worst, who
+
+
+def elevation_limit_deg(spec=None, clearance_mm=0.25, hi_deg=60.0):
+    """Предел качания по геометрии: (градусы, имя ограничителя).  [выведено]
+
+    Бисекция по `hinge_clearance_mm ≥ clearance_mm`. Предел — свойство
+    компоновки, а не пожелание управления: он говорит, докуда груз можно
+    наклонить, не задев колонну.
+    """
+    s = _spec(spec)
+    prof = None
+    lo, hi = 0.0, hi_deg
+    who = ""
+    for _ in range(28):
+        mid = 0.5 * (lo + hi)
+        gap, who = hinge_clearance_mm(s, mid, load_sweep_profile(s, mid, dz=0.5,
+                                                                n_theta=90))
+        if gap >= clearance_mm:
+            lo = mid
+        else:
+            hi = mid
+    return lo, who
+
+
+def thrust_gain_required(spec=None):
+    """Требуемая доля тяги: b_треб / увод при тяге вдоль оси, 0..1.  [выведено]"""
+    return min(1.0, far_offset_mm(spec) / SIM_ALONG_AXIS_MM)
+
+
+def hinge_thrust_gain(spec=None, phi_deg=0.0, n_psi=180, n_theta=48):
+    """Максимальная доля тяги вдоль направления под углом phi к оси каретки.
+
+    Перебор поз (не подстановка в формулу): азимут ψ по полному обороту,
+    возвышение θ ∈ [−elev, elev]. В системе шара вынос u = r_c·(cosθ cosψ,
+    cosθ sinψ, −sinθ); поза «ось каретки горизонтальна» (δ = 90°, docs §
+    «множество направлений») переводит его в землю как
+    (−sinθ, −cosθ sinψ, cosθ cosψ) — ось каретки ẑ_b становится горизонталью,
+    а x̂_b — вертикалью. Тяга идёт вдоль горизонтальной проекции u, её доля от
+    полной — |u_h|/r_c. Возвращает max проекции на направление w.
+    """
+    s = _spec(spec)
+    elev = math.radians(s.elev_deg)
+    w = (math.cos(math.radians(phi_deg)), math.sin(math.radians(phi_deg)))
+    best = 0.0
+    for i in range(n_psi + 1):
+        psi = 2.0 * math.pi * i / n_psi
+        for j in range(n_theta + 1):
+            th = -elev + 2.0 * elev * j / n_theta
+            hx = -math.sin(th)
+            hy = -math.cos(th) * math.sin(psi)
+            best = max(best, hx * w[0] + hy * w[1])
+    return max(0.0, best)
+
+
+def hinge_thrust_gain_min(spec=None, n_phi=180):
+    """Худшая доля тяги по ВСЕМ направлениям горизонта, 0..1.  [выведено]"""
+    return min(hinge_thrust_gain(spec, 180.0 * k / n_phi) for k in range(n_phi))
+
+
+def hinge_dead_zone_deg(spec=None, n_phi=720):
+    """Полуширина мёртвой зоны шарнира, °: где перебор даёт меньше требуемой доли.
+
+    Ноль означает, что мёртвой зоны нет НИ В ОДНОМ направлении, а не «мы так
+    думаем»: числа берутся из `hinge_thrust_gain`, то есть из перебора поз.
+    """
+    need = thrust_gain_required(spec)
+    dead = []
+    for k in range(n_phi + 1):
+        phi = 90.0 * k / n_phi
+        if hinge_thrust_gain(spec, phi) < need:
+            dead.append(phi)
+    return max(dead) if dead else 0.0
+
+
+def hinge_pose_coverage(spec=None, n_phi=720):
+    """Доля направлений, где тяги хватает: 1 − 2·зона/180.  [выведено]"""
+    return 1.0 - 2.0 * hinge_dead_zone_deg(spec, n_phi) / 180.0
+
+
+# --- ток удержания шарнира --------------------------------------------------
+# Держит не азимут, а ВОЗВЫШЕНИЕ: ось азимута вертикальна, момент веса
+# относительно неё нулевой. Момент m·g·d приложен к оси возвышения.
+
+def hold_torque_nm(spec=None):
+    """Момент веса на оси возвышения при горизонтальном выносе, Н·м.  [выведено]"""
+    s = _spec(spec)
+    return load_mass_g(s) / 1000.0 * P.G * max_offset_mm(s) / 1000.0
+
+
+def hold_current_hinge_a(spec=None):
+    """Ток удержания шарнира, А: стойло оси возвышения + холостой ход азимута.
+
+    Мотор возвышения держит весь момент веса (передаточное конической пары
+    1:1), поэтому его ток — `motor_current_a` при ω = 0 (стойло при шине).
+    Азимут gravity-момента не видит и стоит на холостом ходу.  [выведено]
+    """
+    s = _spec(spec)
+    k, r = motor_k(), motor_r_ohm()
+    i_elev = hold_torque_nm(s) / k + P.MS_MOTOR_IDLE_A
+    return i_elev + P.MS_MOTOR_IDLE_A
+
+
+def hold_stall_fraction(spec=None):
+    """Доля тока стойла мотора, нужная на удержание веса, 0..1.  [выведено]"""
+    i_stall = motor_stall_current_a(P.MS_BATT_V)
+    return hold_torque_nm(spec) / motor_k() / i_stall
+
+
+def hold_hours(spec=None, ah=None):
+    """Часов удержания на батарее ёмкостью ah (по умолчанию — из артикула)."""
+    cap = battery_ah(spec) if ah is None else ah
+    return cap * 1000.0 / (hold_current_hinge_a(spec) * 1000.0)
+
+# --- парковка: чего стоит фиксированное плечо без питания ---------------------
+#
+# У шарнира радиального хода нет, поэтому ЦМ всегда на плече r_c. Сборка ведёт
+# себя как шар на уклоне asin(e/r): чтобы стоять, нужна сила M·g·sin θ, а качение
+# сопротивляется с силой MU_ROLL·M·g. Отношение — во сколько раз «клевок» сильнее
+# трения качения, то есть можно ли парковаться без питания. Числа — в
+# docs/decision.md §1e (ОТКРЫТОЕ ограничение), решение не принимается моделью.
+
+def parking(spec=None):
+    """Уклон, сила «клевка» и сила качения для сборки с фиксированным плечом."""
+    s = _spec(spec)
+    e = com_offset_states(s)[0][1]          # мм
+    r = outer_r(s) * 1000.0                 # м -> мм
+    slope = math.degrees(math.asin(min(1.0, e / r)))
+    f_hold = s.M_g / 1000.0 * P.G * math.sin(math.radians(slope))
+    f_roll = P.MU_ROLL * s.M_g / 1000.0 * P.G
+    return {"e_mm": e, "slope_deg": slope, "hold_force_n": f_hold,
+            "roll_force_n": f_roll, "ratio": f_hold / f_roll}
+
+
 
 
 # ---------------------------------------------------------------------------

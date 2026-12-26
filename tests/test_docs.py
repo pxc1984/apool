@@ -267,7 +267,7 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        for head, total in (("## BOM Ø68 (основной, пирамида, две оси — отозвано)", 70),
+        for head, total in (("## BOM Ø68 (основной, пирамида, 2-DOF шарнир)", 70),
                             ("## BOM Ø57.15 (второй, пул, одна ось)", 51)):
             block = doc.split(head)[1].split("\n## ")[0]
             amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
@@ -437,22 +437,22 @@ class DocNumbersAddressTest(unittest.TestCase):
         self.assertEqual(audit(design, design_checks()), [])
         cases = [
             ("README.md", readme, readme_checks(),
-             "| 0.030 мм (|U| = 8.5 г·мм, осевой)", "| 0.038 мм (|U| = 8.5 г·мм, осевой)"),
+             "| 0.100 мм, U = 28.1 г·мм (весь осевой)", "| 0.108 мм, U = 28.1 г·мм (весь осевой)"),
             ("README.md", readme, readme_checks(),
-             "| 0.274 м/с (в том числе без питания)", "| 0.260 м/с (в том числе без питания)"),
+             "| 0.282 м/с (в том числе без питания)", "| 0.260 м/с (в том числе без питания)"),
             ("README.md", readme, readme_checks(),
              "| 40.8 мм / [39.40, 42.17] мм", "| 41.8 мм / [39.40, 42.17] мм"),
             ("README.md", readme, readme_checks(),
-             "| 3.040 м/с (100% тяги", "| 3.140 м/с (100% тяги"),
+             "| 3.125 м/с (100% тяги", "| 3.225 м/с (100% тяги"),
             ("README.md", readme, readme_checks(),
-             "| 63.82 г Pb на r = 27.9 мм", "| 63.82 г Pb на r = 26.9 мм"),
+             "| 57.20 г Pb на r = 27.9 мм", "| 57.20 г Pb на r = 26.9 мм"),
             ("docs/design.md", design, design_checks(),
-             "| разгон | 0.554 м/с² | 0.591 м/с² |", "| разгон | 0.554 м/с² | 0.691 м/с² |"),
+             "| разгон | 0.585 м/с² | 0.591 м/с² |", "| разгон | 0.585 м/с² | 0.691 м/с² |"),
             ("docs/design.md", design, design_checks(),
-             "| e без подвижного груза | 0.030 мм | 0.177 мм |",
-             "| e без подвижного груза | 0.038 мм | 0.177 мм |"),
+             "| e без подвижного груза | 0.100 мм | 0.177 мм |",
+             "| e без подвижного груза | 0.108 мм | 0.177 мм |"),
             ("docs/design.md", design, design_checks(),
-             "| момент | 7.68 мН·м | 4.03 мН·м |", "| момент | 7.86 мН·м | 4.03 мН·м |"),
+             "| момент | 8.09 мН·м | 4.03 мН·м |", "| момент | 8.19 мН·м | 4.03 мН·м |"),
         ]
         for name, text, checks, old, new in cases:
             with self.subTest(doc=name, old=old):
