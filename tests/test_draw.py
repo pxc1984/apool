@@ -86,8 +86,8 @@ class MassChartsTest(unittest.TestCase):
         self.assertIn('viewBox="0 0 297.0 210.0"', self.svg)
 
     def test_four_plots(self):
-        for n in ("1. ТЯГА ОТ ОРИЕНТАЦИИ", "2. ПЕРЕВОРОТ 180°",
-                  "3. ДЕРЖАТЬ ВЫНОС ГОРИЗОНТАЛЬНО", "4. v_min ОТ ОСТАТОЧНОГО ВЫНОСА"):
+        for n in ("1. НАПРАВЛЕНИЯ ТЯГИ", "2. ПЕРЕВОРОТ 180°",
+                  "3. ДЕРЖАТЬ ВЫНОС", "4. v_min ОТ ОСТАТОЧНОГО ВЫНОСА"):
             self.assertIn(n, self.svg)
 
     def test_curves_are_dense(self):
@@ -98,7 +98,7 @@ class MassChartsTest(unittest.TestCase):
     def test_geometry_claim_is_visible(self):
         from apool import mass
         self.assertIn(f"{mass.max_offset_mm():.1f} мм", self.svg)
-        self.assertIn(f"{mass.load_envelope_mm():.2f} мм", self.svg)
+        self.assertIn(f"{mass.load_envelope_mm(P.ACTIVE):.2f}", self.svg)
 
     def test_nothing_is_drawn_off_the_sheet(self):
         """Линия за пределами A4 — та же ошибка, что перевёрнутая ось.
@@ -123,11 +123,15 @@ class MassChartsTest(unittest.TestCase):
 
     def test_numbers_on_sheet_match_model(self):
         from apool import mass
-        self.assertIn(f"{mass.torque_nm()*1000:.2f} мН·м", self.svg)
-        self.assertIn(f"{mass.accel_mps2():.2f} м/с²", self.svg)
-        self.assertIn(f"{mass.flip_time_s()*1000:.0f} мс", self.svg)
-        self.assertIn(f"{mass.hold_current_a(1.0)*1000:.0f} мА", self.svg)
-        self.assertIn(f"{mass.v_min_mps():.3f}", self.svg)
+        from apool import params as P
+        s = P.ACTIVE
+        self.assertIn(f"{mass.torque_nm(s)*1000:.2f} мН·м", self.svg)
+        self.assertIn(f"{mass.accel_axis_mps2(s):.2f} м/с²", self.svg)
+        self.assertIn(f"{mass.flip_kinematics(s, P.MS_BATT_V, 180.0)[0]*1000:.0f} мс", self.svg)
+        self.assertIn(f"{mass.hold_current_a(s, 1.0)*1000:.0f} мА", self.svg)
+        self.assertIn(f"{mass.v_min_mps(s):.3f}", self.svg)
+        # stall на шине, а не на паспортных 6 В
+        self.assertIn(f"{mass.motor_stall_current_a(P.MS_BATT_V)*1000:.0f} мА", self.svg)
 
     def test_deterministic(self):
         from apool import sheet4
