@@ -11,17 +11,24 @@ fn main() {
         "roll" => exp::roll(),
         "steer" => exp::steer(),
         "pot" => exp::pot(),
-        "oneaxis" => exp::oneaxis(),
+        "oneaxis" => {
+            exp::oneaxis();
+        }
         "contact" => exp::contact(),
-        "hinge" => exp::hinge(),
+        "hinge" => {
+            exp::hinge();
+        }
 
         "all" => {
             exp::roll();
             exp::steer();
             exp::pot();
-            exp::oneaxis();
+            let rail = exp::oneaxis();
             exp::contact();
-            exp::hinge();
+            let hinge = exp::hinge();
+            // The owner table is composed from both sweeps in one place, so no
+            // number in it can be typed by hand.
+            exp::verdict(&rail, &hinge);
         }
         _ => {
             eprintln!(
@@ -148,6 +155,119 @@ mod tests {
                 ux_max - ux_min > 0.5 * p.cos().abs(),
                 "psi={psi}: u_x never turned, spread {:.3}",
                 ux_max - ux_min
+            );
+        }
+    }
+
+    /// The hinge steers with `u_z = sin θ` whatever the azimuth and however far
+    /// the shell has rolled: the elevation trunnion is perpendicular to the arm
+    /// and to the rolling axis and rides on the azimuth ring, so `φ` never
+    /// enters the projection. The dynamic tolerance is wide (±20 %) because the
+    /// ball's own yaw is itself a consequence of the drift; the point of the
+    /// test is that the projection never collapses to zero, which is what a
+    /// y-fixed trunnion (`|cos φ|·sin θ`) or the world-lateral mix-up would do.
+    #[test]
+    fn hinge_steering_projection_is_azimuth_and_roll_invariant() {
+        use crate::hinge::Hinge;
+        let elev = 24.0f32.to_radians();
+        let want = elev.sin();
+
+        // (1) Exact in the ball frame: neither φ nor a roll about z touches u_z.
+        for phi in (0..360).step_by(30) {
+            let h = Hinge::new(D_HINGE, M_LOAD, elev, (phi as f32).to_radians(), elev);
+            assert!(
+                (h.dir_local().z - want).abs() < 1e-6,
+                "phi={phi}: dir_local().z = {:.6}, want sin 24 = {want:.6}",
+                h.dir_local().z
+            );
+            for roll in (0..360).step_by(45) {
+                let r = Rotation::from_axis_angle(Vector::Z, (roll as f32).to_radians());
+                let uz = r.mul_vec3(h.dir_local()).z;
+                assert!(
+                    (uz - want).abs() < 1e-6,
+                    "phi={phi}, roll={roll}: u_z = {uz:.6}, want {want:.6}"
+                );
+            }
+        }
+
+        // (2) Dynamic: rolling with the load held at full elevation. Absolute
+        // u_z sags or grows a little because the shell yaws as it drifts, but the
+        // projection must be the same at every ψ₀ — φ must not enter it at all.
+        let mut means: Vec<f32> = Vec::new();
+        for psi in (0..360).step_by(30) {
+            let c = SimCfg {
+                hinge: true,
+                slider: false,
+                hinge_phi_deg: psi as f32,
+                hinge_elev_deg: 24.0,
+                restitution: 0.0,
+                ..SimCfg::default()
+            };
+            let mut s = Sim::new(0.0, 0.0, c);
+            s.set_strike(1.2);
+            s.set_cmd(D_HINGE * want);
+            while s.travel() < 0.05 {
+                s.step(); // skip the 13 ms slew out to 24°
+            }
+            let (mut lo, mut sum, mut n) = (f32::MAX, 0.0f32, 0usize);
+            while s.travel() < 0.35 {
+                s.step();
+                let uz = s.state().axis.z;
+                lo = lo.min(uz);
+                sum += uz;
+                n += 1;
+            }
+            let mean = sum / n as f32;
+            assert!(
+                (mean / want - 1.0).abs() < 0.25,
+                "psi={psi}: mean u_z = {mean:.3} over 0.3 m, want sin 24 = {want:.3} ±25 %"
+            );
+            assert!(
+                lo > 0.25 * want,
+                "psi={psi}: projection collapsed to {lo:.3} — a φ-dependent trunnion looks like this"
+            );
+            means.push(mean);
+        }
+        let mn = means.iter().cloned().fold(f32::MAX, f32::min);
+        let mx = means.iter().cloned().fold(f32::MIN, f32::max);
+        assert!(
+            mx / mn < 1.30,
+            "u_z depends on ψ₀: means {mn:.3}…{mx:.3} over 12 azimuths"
+        );
+    }
+
+    /// The rail invariant test must reject the rejected idealization: if the
+    /// rail were re-projected onto world +z every step, `|u_z|` would be 1 at
+    /// every ψ₀. Without this control, `rail_lateral_projection_is_roll_invariant`
+    /// could pass on a substituted axis and prove nothing.
+    #[test]
+    fn rail_projection_test_rejects_world_lateral_substitution() {
+        // Only ψ₀ where sin ψ is well below 1: there |u_z| = 1 is distinguishable
+        // from the real projection, so the control actually has teeth.
+        for psi in [10.0f32, 30.0, 45.0] {
+            let p = psi.to_radians();
+            let c = SimCfg {
+                joint_axis: Vector::new(p.cos(), 0.0, p.sin()),
+                world_lateral: true,
+                ..SimCfg::default()
+            };
+            let mut s = Sim::new(0.0, 0.0, c);
+            s.set_strike(1.5);
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for _ in 0..(2.0 / s.dt) as usize {
+                s.set_cmd(0.0);
+                s.step();
+                let z = s.state().axis.z.abs();
+                lo = lo.min(z);
+                hi = hi.max(z);
+            }
+            assert!(
+                lo > 0.95 && hi < 1.05,
+                "world_lateral should hold |u_z| = 1, got {lo:.3}..{hi:.3}"
+            );
+            assert!(
+                (lo - p.sin()).abs() > 0.15,
+                "psi={psi}: the substitution kept sin ψ ({lo:.3}); the invariant test would not catch it"
             );
         }
     }

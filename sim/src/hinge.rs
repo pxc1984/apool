@@ -13,9 +13,11 @@
 //!   frame. Azimuth `φ` is free and is *carried by rolling* — pure rolling is a
 //!   rotation about the ball's local z, which is the azimuth axis, so the motor
 //!   would have to counter-rotate at `v/R` (30–60 rad/s) to hold a world
-//!   azimuth, and it cannot. Elevation `θ` is about the local y, perpendicular
-//!   to the rolling axis, so rolling does not touch it: that is the one degree
-//!   of freedom that steers.
+//!   azimuth, and it cannot. Elevation `θ` is about a trunnion perpendicular to
+//!   the arm and to the rolling axis, mounted on the azimuth ring and turning
+//!   with it, so rolling does not touch it: that is the one degree of freedom
+//!   that steers. Its lateral projection is `u_z = sin θ` for every azimuth —
+//!   `φ` never enters it.
 //! * The load is **kinematically driven**: its direction is integrated with a
 //!   hard slew ceiling `w_max` (the flip model's measured peak, 32.2 rad/s) and
 //!   zero delay.
@@ -68,7 +70,8 @@ pub struct Hinge {
     pub m: f32,
     pub elev_max: f32, // rad
     pub w_max: f32,    // rad/s
-    /// azimuth in the ball frame, rad — fixed, rolling carries it
+    /// Azimuth in the ball frame, rad — fixed, rolling carries it. It turns the
+    /// arm in the equatorial plane only; `u_z = sin θ` does not depend on it.
     pub phi: f32,
     pub elev: f32,     // rad
     pub elev_cmd: f32, // rad

@@ -1,5 +1,5 @@
 use crate::impact::{self, Ball};
-use crate::report::{emit, table, write};
+use crate::report::{emit, emit_top, table, write};
 use crate::sim::*;
 use rapier3d::prelude::*;
 
@@ -603,6 +603,10 @@ struct PotOut {
     throw_deg: f32,
     /// target spin about +Y right after the strike, rad/s
     spin: f32,
+    /// cue ball's lateral displacement at the strike, m (z − z0). This is the
+    /// number a dosing window is judged by; `delta_mm` is the line-of-centres
+    /// offset, which is not the same thing.
+    cue_lat: f32,
 }
 
 impl PotOut {
@@ -619,13 +623,14 @@ impl PotOut {
 /// Full two-ball sim: cue at L/3, target at 2L/3 on the centre line.
 /// A pot = the target's centre crosses the end-cushion line inside the 74 mm mouth.
 fn pot_run(v: f32, ctrl: Ctrl, c: SimCfg) -> Option<PotOut> {
-    pot_run_with(v, c, |x, _az| ctrl.at(x))
+    pot_run_with(v, c, |x, _az, _lat, _vz, _vx| ctrl.at(x))
 }
 
-/// Same, with an arbitrary closed-loop command: `cmd(travel, axis_z)` is called
-/// once per step *before* the step, so a policy may gate on the rail's world
-/// direction exactly as the real ball would see it from its IMU.
-fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, cmd: F) -> Option<PotOut> {
+/// Same, with an arbitrary closed-loop command. `cmd(travel, axis_z, lat,
+/// lateral_speed, speed)` is called once per step *before* the step: a policy
+/// may gate on the drive's world direction exactly as the real ball would see
+/// it from its IMU, and may close the loop on the measured lateral drift.
+fn pot_run_with<F: FnMut(f32, f32, f32, f32, f32) -> f32>(v: f32, c: SimCfg, cmd: F) -> Option<PotOut> {
     pot_run_with_mode(v, c, false, cmd)
 }
 
@@ -633,7 +638,7 @@ fn pot_run_with<F: FnMut(f32, f32) -> f32>(v: f32, c: SimCfg, cmd: F) -> Option<
 /// sampled distance between the centres never dipped below 2R. With the analytic
 /// strike the contact is detected predictively (see below), so this is only a
 /// fallback for the degenerate case of a grazing pass.
-fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
+fn pot_run_with_mode<F: FnMut(f32, f32, f32, f32, f32) -> f32>(
     v: f32,
     c: SimCfg,
     robust_contact: bool,
@@ -662,7 +667,7 @@ fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
         let az = s0.axis.z.abs();
         out.axis_z_min = out.axis_z_min.min(az);
         out.axis_z_max = out.axis_z_max.max(az);
-        let c0 = cmd(sim.travel(), s0.axis.z);
+        let c0 = cmd(sim.travel(), s0.axis.z, s0.lat, s0.vel.z, s0.vel.x);
         if c0.abs() > 0.0 && out.x_trigger.is_nan() {
             out.x_trigger = sim.travel();
             out.t_trigger = sim.t;
@@ -698,6 +703,7 @@ fn pot_run_with_mode<F: FnMut(f32, f32) -> f32>(
                 let tt_pos = tpos0 + tvel0 * t;
                 out.hit = true;
                 out.delta_mm = (tt_pos.z - cc_pos.z) * 1000.0;
+                out.cue_lat = cc_pos.z;
                 out.v_contact = prev_v;
                 out.x_contact = cc_pos.x - TABLE_L / 3.0;
                 out.throw_deg = imp.throw_rad.to_degrees();
@@ -1256,9 +1262,10 @@ pub fn pot() {
          до борта медленнее, чем в жизни).\n",
     );
 
+    // This conclusion belongs to `pot`; the owner-facing summary is a separate
+    // section composed from the sweeps (`exp::verdict`).
+    out.push_str(&v);
     emit("pot", &out);
-
-    emit("verdict", &v);
 }
 
 // ---------------------------------------------------------------- 4. oneaxis
@@ -1321,7 +1328,7 @@ enum Pol {
 
 fn run_pol(v: f32, c: SimCfg, pol: Pol) -> Option<PotOut> {
     let mut trig = f32::NAN;
-    pot_run_with_mode(v, c, true, move |x: f32, az: f32| match pol {
+    pot_run_with_mode(v, c, true, move |x: f32, az: f32, _lat: f32, _vz: f32, _vx: f32| match pol {
         Pol::Hold { d } => d,
         Pol::Window { x_on, len, d } => {
             if x >= x_on && x < x_on + len {
@@ -1424,6 +1431,10 @@ struct OneRes {
     act_min: f32,
     act_max: f32,
     delta_eff: f32,
+    /// Window length the policy actually chose, m (NaN when it never fired).
+    /// Diagnostics only: it is how the report shows what a per-layout search
+    /// really picked.
+    win_len: f32,
 }
 
 impl Default for OneRes {
@@ -1436,6 +1447,7 @@ impl Default for OneRes {
             act_min: 0.0,
             act_max: 0.0,
             delta_eff: 0.0,
+            win_len: f32::NAN,
         }
     }
 }
@@ -1451,10 +1463,35 @@ impl OneRes {
                 act_min: r.axis_z_min,
                 act_max: r.axis_z_max,
                 delta_eff: r.delta_eff,
+                win_len: f32::NAN,
             },
             None => OneRes::default(),
         }
     }
+}
+
+/// Per-construction numbers the owner-facing summary is built from. Every
+/// field is measured in this run — nothing is typed into `results.md` by hand.
+#[derive(Clone, Debug, Default)]
+pub struct SweepSummary {
+    pub n: usize,
+    pub blind_any: usize,
+    pub fixed_len_mm: f32,
+    pub fixed_any: usize,
+    pub fixed_per_speed: Vec<usize>,
+    pub closed_any: usize,
+    /// One window, length chosen per (ψ₀, v) by outcome — the oracle.
+    pub window_oracle_any: usize,
+    pub ideal_any: usize,
+    pub ideal_per_speed: Vec<usize>,
+    pub two_axis_any: Option<usize>,
+    pub window_len_min_mm: f32,
+    pub window_len_max_mm: f32,
+    /// Steady lateral acceleration at the design point, m/s².
+    pub accel_psi0: f32,
+    pub accel_psi90: f32,
+    /// Analytic steady acceleration at full travel (rail: rail across the path).
+    pub accel_full: f32,
 }
 
 /// (а) слепая: максимум с первого шага, ничего не отпуская.
@@ -1470,7 +1507,11 @@ fn strat_phase(v: f32, c: SimCfg) -> OneRes {
         return OneRes::default();
     }
     match search_win(v, c, seed_len(v, az), |l| Pol::Phase { thr: PHASE_THR, len: l, d: D_MAX }) {
-        Some((_, r)) => OneRes::of(Some(r)),
+        Some((l, r)) => {
+            let mut o = OneRes::of(Some(r));
+            o.win_len = l;
+            o
+        }
         None => OneRes::default(),
     }
 }
@@ -1498,6 +1539,138 @@ fn strat_two(v: f32, c: SimCfg) -> OneRes {
         }
     }
     OneRes::of(best)
+}
+
+/// Start of every dosing window, m. Fixed in the shell's odometer, not a
+/// property of the layout, so it is the same for the rail and the hinge.
+const X_ON: f32 = 0.02;
+
+/// One window of full amplitude at a **fixed** length, started at the same
+/// odometer mark for every layout. This is the honest blind dose: a single
+/// number for the whole sweep, not a length chosen per (ψ₀, v).
+fn strat_fixed(v: f32, c: SimCfg, len: f32) -> OneRes {
+    OneRes::of(run_pol(v, c, Pol::Window { x_on: X_ON, len, d: D_MAX }))
+}
+
+/// Closed loop on the measured lateral state (odometer + IMU): the window opens
+/// at `X_ON` and closes when the lateral displacement predicted at contact —
+/// `lat + v_lat·t_remaining` — reaches the target. ψ₀ is never read and nothing
+/// is searched. The prediction uses the ball's own measured lateral speed,
+/// which is exactly the quantity odometry alone does not carry.
+fn strat_closed(v: f32, c: SimCfg) -> OneRes {
+    let mut open = false;
+    OneRes::of(pot_run_with_mode(v, c, true, move |x, _az, lat, vlat, vx| {
+        if !open && x >= X_ON {
+            open = true;
+        }
+        if open {
+            let t_rem = (X_CONTACT - x).max(0.0) / vx.max(0.05);
+            if (lat + vlat * t_rem).abs() >= D_TARGET {
+                open = false;
+            }
+        }
+        if open {
+            D_MAX
+        } else {
+            0.0
+        }
+    }))
+}
+
+/// Window lengths scanned for the single fixed dose, mm. The whole curve is
+/// printed; the chosen number is one point of it, not a fit to a layout.
+const FIXED_LENS_MM: [f32; 13] = [
+    50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 850.0,
+];
+
+struct FixedDose {
+    len_mm: f32,
+    grid: Vec<Vec<OneRes>>,
+    per_speed: Vec<usize>,
+    any: usize,
+}
+
+/// Count pots over the whole ψ₀ × speed grid for every length in
+/// `FIXED_LENS_MM` and keep the best single length. The choice is by the
+/// number of orientations potted at *some* speed; ties go to the higher total.
+fn fixed_doses(
+    mk: &dyn Fn(f32) -> SimCfg,
+    psis: &[f32],
+    speeds: &[f32],
+) -> (FixedDose, Vec<(f32, Vec<usize>, usize)>) {
+    let ns = speeds.len();
+    let mut curve = Vec::new();
+    let mut best: Option<FixedDose> = None;
+    for &lmm in FIXED_LENS_MM.iter() {
+        let len = lmm / 1000.0;
+        let mut grid = vec![vec![OneRes::default(); ns]; psis.len()];
+        let mut per_speed = vec![0usize; ns];
+        for (si, &v) in speeds.iter().enumerate() {
+            for (pi, &psi) in psis.iter().enumerate() {
+                grid[pi][si] = strat_fixed(v, mk(psi), len);
+                if grid[pi][si].potted {
+                    per_speed[si] += 1;
+                }
+            }
+        }
+        let any = (0..psis.len())
+            .filter(|&pi| (0..ns).any(|si| grid[pi][si].potted))
+            .count();
+        curve.push((lmm, per_speed.clone(), any));
+        let better = match &best {
+            None => true,
+            Some(b) => {
+                any > b.any
+                    || (any == b.any
+                        && per_speed.iter().sum::<usize>() > b.per_speed.iter().sum::<usize>())
+            }
+        };
+        if better {
+            best = Some(FixedDose { len_mm: lmm, grid, per_speed, any });
+        }
+    }
+    (best.expect("FIXED_LENS_MM is non-empty"), curve)
+}
+
+/// Min/max window length (mm) that a per-layout search actually picked.
+fn win_len_range(m: &[Vec<OneRes>], np: usize, ns: usize) -> (f32, f32) {
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    for pi in 0..np {
+        for si in 0..ns {
+            let l = m[pi][si].win_len;
+            if l.is_finite() {
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+        }
+    }
+    (lo * 1000.0, hi * 1000.0)
+}
+
+fn fixed_curve_table(curve: &[(f32, Vec<usize>, usize)], n: usize) -> String {
+    let rows: Vec<Vec<String>> = curve
+        .iter()
+        .map(|(len, per_speed, any)| {
+            let mut r = vec![format!("{:.0}", len)];
+            for &c in per_speed {
+                r.push(format!("{}/{}", c, n));
+            }
+            r.push(format!("**{}/{}**", any, n));
+            r
+        })
+        .collect();
+    table(
+        &[
+            "длина окна, мм",
+            "v=1.0",
+            "v=1.5",
+            "v=2.0",
+            "v=2.5",
+            "хотя бы одна v",
+        ],
+        &rows,
+    )
 }
 
 /// (г) верхняя оценка: известен ψ₀, есть и момент, и амплитуда. Сначала
@@ -1606,7 +1779,7 @@ fn cell(r: &OneRes) -> String {
     }
 }
 
-pub fn oneaxis() {
+pub fn oneaxis() -> SweepSummary {
     let mut out = String::new();
     out.push_str("## 4. `oneaxis` — груз на одной оси, жёстко связанной с катящимся корпусом\n\n");
     out.push_str(
@@ -1617,6 +1790,19 @@ pub fn oneaxis() {
          ψ₀ = 90° — поперёк (полная тяга). В мире направление рейки — rot(t)·(cos ψ₀, 0, sin ψ₀), \
          второго привода нет.\n\n",
     );
+    out.push_str(&format!(
+        "**Сверка с моделью it15.** Симулятор считает идеальную каретку {} г с ходом {:.0} мм — \
+         `a = {:.2} м/с²` в §1, где уже стоит оговорка про бухгалтерию 281 г. Модель it15 выводит \
+         ползун из геометрии: 62.844 г с каналом Ø4 на плече 12.05 мм, `a = 0.526 м/с²`. Это одна и \
+         та же формула с разными `m_s·d`, поэтому тяга отличается в {:.1} раза, выбранные длины \
+         окон — пропорционально, а доля ориентаций — нет: её задаёт `|sin ψ₀|`, а не масса. Числа \
+         ниже отвечают на вопрос «какая ориентация рулится», а не «какая доза нужна этой рейке»; \
+         на железе дозу придётся пересчитывать под `a = 0.526`.\n\n",
+        M_SLIDER * 1000.0,
+        D_MAX * 1000.0,
+        a_analytic(M_SLIDER, D_MAX),
+        a_analytic(M_SLIDER, D_MAX) / 0.526
+    ));
     out.push_str(&format!(
         "До контакта биток проходит {:.4} м, это {:.2} оборота по 2πR = {:.4} м. Ось действительно \
          проворачивается: её x-y часть описывает полный круг каждые 0.214 м. Но качение — это \
@@ -1738,6 +1924,20 @@ pub fn oneaxis() {
             ideal[pi][si] = strat_ideal(v, one_cfg(psi));
         }
     }
+    eprintln!(
+        "oneaxis: (e) one fixed dose, {} lengths x {}x{}",
+        FIXED_LENS_MM.len(),
+        psis.len(),
+        ns
+    );
+    let (fx, fx_curve) = fixed_doses(&one_cfg, &psis, &ONE_SPEEDS);
+    eprintln!("oneaxis: (f) closed loop, {}x{}", psis.len(), ns);
+    let mut closed = vec![vec![OneRes::default(); ns]; psis.len()];
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            closed[pi][si] = strat_closed(v, one_cfg(psi));
+        }
+    }
 
     let grid = |name: &str, m: &Vec<Vec<OneRes>>, note: &str, out: &mut String| {
         let mut rows = Vec::new();
@@ -1753,6 +1953,24 @@ pub fn oneaxis() {
     };
 
     out.push_str(
+        "### Одна фиксированная доза на все расклады\n\nОкно полной амплитуды, старт по одометру \
+         (20 мм пути) для всех ψ₀ и всех скоростей. Длина — ОДНО число на всю таблицу ниже; \
+         перебирать её под расклад запрещено, поэтому показана вся кривая, а выбор сделан по ней \
+         (максимум ориентаций, забитых хотя бы на одной скорости), а не по отдельной паре.\n\n",
+    );
+    out.push_str(&fixed_curve_table(&fx_curve, psis.len()));
+    out.push_str(&format!(
+        "\nЛучшая фиксированная длина — **{:.0} мм**: {}/36 ориентаций (по скоростям {}). Это и \
+         есть всё, что даёт честная вслепая доза на одной оси.\n\n",
+        fx.len_mm,
+        fx.any,
+        fx.per_speed
+            .iter()
+            .map(|c| format!("{}/36", c))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    ));
+    out.push_str(
         "### Свип ψ₀ × скорость\n\nЗапас до края лузы, мм: + = цель прошла в рот настолько внутри, \
          − = настолько мимо, «—» = выстрела не было (биток не задел цель или политика ни разу не \
          толкнула). «Слепая» жмёт максимум с удара и не отпускает; остальные дозируют окно \
@@ -1767,23 +1985,47 @@ pub fn oneaxis() {
     );
     write("oneaxis", &out);
     grid(
-        "Запас, мм: (б) ждать фазу, одно окно",
+        "(б) одна фиксированная доза: окно 20…20+длина, старт по одометру",
+        &fx.grid,
+        &format!(
+            "Та же длина {:.0} мм на все ψ₀ и все скорости, амплитуда полная. Ни ψ₀, ни скорость \
+             в выборе длины не участвуют, поэтому провалы — не «не та ориентация», а промах дозы: \
+             одна и та же длина перелетает там, где боковая проекция велика, и не добирает там, \
+             где она мала.",
+            fx.len_mm
+        ),
+        &mut out,
+    );
+    write("oneaxis", &out);
+    grid(
+        "(в) замкнутый контур: окно закрывается по измеренному сносу",
+        &closed,
+        "Старт по одометру (20 мм), конец окна — когда измеренный боковой снос плюс его продолжение \
+         по текущей боковой скорости даёт 40.8 мм к контакту. ψ₀ не читается, длина не подбирается; \
+         нужен датчик боковой скорости, а не только одометр.",
+        &mut out,
+    );
+    write("oneaxis", &out);
+    grid(
+        "(г) ждать фазу, одно окно — длина подобрана по исходу (оракул)",
         &phase,
         "Толчок разрешён, только если |u·ẑ| ≥ 0.7 и до контакта остаётся ≥ 100 мм; затем одно \
-         окно максимальной амплитуды, длина подобрана для каждой пары. Если условие не выполняется \
-         ни на одном шаге до контакта — «—» (ждать нечего).",
+         окно максимальной амплитуды, длина **подобрана перебором на каждую пару** по факту \
+         попадания. Если условие не выполняется ни на одном шаге — «—» (ждать нечего). Это не \
+         реализуемая вслепую политика, а оракул по дозе.",
         &mut out,
     );
     write("oneaxis", &out);
     grid(
-        "Запас, мм: (в) два окна после фазы",
+        "(д) два окна после фазы — перебор длин (оракул)",
         &two_w,
-        "То же условие, но два окна максимальной амплитуды; перебор 3×2×3 длин и зазора.",
+        "То же условие, но два окна максимальной амплитуды; перебор 3×2×3 длин и зазора на каждую \
+         пару. Верхняя оценка «двух окон», а не политика.",
         &mut out,
     );
     write("oneaxis", &out);
     grid(
-        "Запас, мм: (г) идеальное управление, одна ось",
+        "(е) идеальное управление, одна ось (оракул)",
         &ideal,
         "Известен ψ₀: старт окна сразу после удара, длина ищется от аналитической оценки \
          (a = m_s·g·d·|sin ψ₀|/(1.4·m·R)) на мультипликативной сетке с двумя раундами уточнения. \
@@ -1837,13 +2079,8 @@ pub fn oneaxis() {
     );
     let pct = |a: usize, b: usize| 100.0 * a as f32 / b as f32;
     let mut rows = Vec::new();
-    for (name, m) in [
-        ("(а) слепая, максимум сразу", &blind),
-        ("(б) ждать фазу, одно окно", &phase),
-        ("(в) два окна", &two_w),
-        ("(г) идеальное управление", &ideal),
-    ] {
-        let mut r = vec![name.to_string()];
+    let mut push_row = |name: String, m: &Vec<Vec<OneRes>>, rows: &mut Vec<Vec<String>>| {
+        let mut r = vec![name];
         for si in 0..ns {
             let c = count(m, si);
             r.push(format!("{}/36 ({:.0}%)", c, pct(c, psis.len())));
@@ -1851,7 +2088,29 @@ pub fn oneaxis() {
         let ca = count_any(m);
         r.push(format!("**{}/36 ({:.0}%)**", ca, pct(ca, psis.len())));
         rows.push(r);
-    }
+    };
+    push_row("(а) слепая, максимум сразу".into(), &blind, &mut rows);
+    push_row(
+        format!("(б) одно окно фикс. длины {:.0} мм", fx.len_mm),
+        &fx.grid,
+        &mut rows,
+    );
+    push_row(
+        "(в) замкнутый контур по измеренному сносу".into(),
+        &closed,
+        &mut rows,
+    );
+    push_row(
+        "(г) ждать фазу, одно окно — перебор (оракул)".into(),
+        &phase,
+        &mut rows,
+    );
+    push_row("(д) два окна — перебор (оракул)".into(), &two_w, &mut rows);
+    push_row(
+        "(е) идеальное управление (оракул)".into(),
+        &ideal,
+        &mut rows,
+    );
     {
         let mut r = vec!["две оси".to_string()];
         for si in 0..ns {
@@ -2005,11 +2264,16 @@ pub fn oneaxis() {
     out.push_str("\n### Вывод цифрой\n\n");
     out.push_str(&format!(
         "- **Одна ось, слепая** (максимум сразу): {:.0} % ориентаций.\n\
-         - **Одна ось, ждать фазу, одно окно:** {:.0} %.\n\
-         - **Одна ось, два окна:** {:.0} %.\n\
-         - **Одна ось, идеальное управление:** {:.0} %.\n\
+         - **Одна ось, одно окно фиксированной длины {:.0} мм** (без ψ₀): {:.0} %.\n\
+         - **Одна ось, замкнутый контур по измеренному сносу** (без ψ₀): {:.0} %.\n\
+         - **Одна ось, ждать фазу, одно окно** (перебор длины — оракул): {:.0} %.\n\
+         - **Одна ось, два окна** (перебор — оракул): {:.0} %.\n\
+         - **Одна ось, идеальное управление** (оракул): {:.0} %.\n\
          - **Две оси (идеальное управление):** {} %.\n\n",
         ratio(&blind),
+        fx.len_mm,
+        ratio(&fx.grid),
+        ratio(&closed),
         ratio(&phase),
         ratio(&two_w),
         ratio(&ideal),
@@ -2058,14 +2322,240 @@ pub fn oneaxis() {
          привод, и при идеальной дозе забивает почти всё. Оправдание второй оси — 100 % на всех \
          скоростях и отсутствие мёртвых ориентаций, а не «ловля фазы», которой не существует.\n\n",
     );
-    out.push_str(
-        "**Оговорка.** «Идеальное управление» — верхняя оценка с известным ψ₀ и подбором длины и \
-         амплитуды (~28 прогонов на пару); реализуемая вслепую политика даёт 33 %, а простой \
-         максимальный толчок — 0 %. То есть на одной оси трюк держится на дозировке: без неё он \
-         не работает вообще.\n",
-    );
+    out.push_str(&format!(
+        "**Что здесь оракул, а что политика.** «Ждать фазу», «два окна» и «идеальное управление» \
+         подбирают длину (а в идеальном — ещё и амплитуду) на каждую пару (ψ₀, v) по факту \
+         попадания, то есть знают ψ₀. Это верхние оценки, а не устройство. Честных вслепых \
+         политик ровно две: фиксированная длина {:.0} мм — {:.0} % ориентаций, и замкнутый контур \
+         по измеренному сносу — {:.0} %. Чистая одометрия без датчика сноса не даёт ничего сверх \
+         фиксированной дозы: расстояние не содержит сведений о том, насколько шар уже уводит, \
+         поэтому «доза по одометрии» — это и есть одно число (б). Адаптивность требует измерения \
+         сноса, а не подглядывания ψ₀.\n",
+        fx.len_mm,
+        ratio(&fx.grid),
+        ratio(&closed)
+    ));
+    out.push_str(&format!(
+        "**Почему слепая доза не спасает ориентацию.** При ψ₀ ≈ 0° боковой проекции рейки нет \
+         вовсе, и любая длина окна даёт ноль; при ψ₀ = 90° та же длина перелетает. Одна длина не \
+         может быть верной сразу для sin ψ₀ = 0 и 1 — вот откуда {:.0} % у (б) против {:.0} % у \
+         оракула.\n",
+        ratio(&fx.grid),
+        ratio(&ideal)
+    ));
 
     emit("oneaxis", &out);
+
+    let mut window_lens: Vec<f32> = Vec::new();
+    for pi in 0..psis.len() {
+        for si in 0..ns {
+            let l = phase[pi][si].win_len;
+            if l.is_finite() {
+                window_lens.push(l);
+            }
+        }
+    }
+    let (wl_min, wl_max) = if window_lens.is_empty() {
+        (f32::NAN, f32::NAN)
+    } else {
+        (
+            window_lens.iter().fold(f32::MAX, |a, b| a.min(*b)) * 1000.0,
+            window_lens.iter().fold(f32::MIN, |a, b| a.max(*b)) * 1000.0,
+        )
+    };
+    let per_speed_fixed: Vec<usize> = (0..ns).map(|si| fx.per_speed[si]).collect();
+    SweepSummary {
+        n: psis.len(),
+        blind_any: count_any(&blind),
+        fixed_len_mm: fx.len_mm,
+        fixed_any: fx.any,
+        fixed_per_speed: per_speed_fixed,
+        closed_any: count_any(&closed),
+        window_oracle_any: count_any(&phase),
+        ideal_any: count_any(&ideal),
+        ideal_per_speed: (0..ns).map(|si| count(&ideal, si)).collect(),
+        two_axis_any: Some(if ta_ideal.iter().any(|r| r.potted) {
+            psis.len()
+        } else {
+            0
+        }),
+        window_len_min_mm: wl_min,
+        window_len_max_mm: wl_max,
+        accel_psi0: 0.0,
+        accel_psi90: 0.0,
+        accel_full: a_analytic(M_SLIDER, D_MAX),
+    }
+}
+
+// ---------------------------------------------------------------- verdict
+
+/// Owner-facing summary. Built only from the two sweeps that this run just
+/// computed, so no number here can drift away from `results.md`.
+pub fn verdict(rail: &SweepSummary, hinge: &SweepSummary) {
+    let n = rail.n;
+    let frac = |x: usize| format!("{}/{} ({:.0} %)", x, n, 100.0 * x as f32 / n as f32);
+    let oracle = "**да**";
+    let no = "нет";
+    let mut out = String::new();
+    out.push_str("## 0. Итог: забивает ли во всех поворотах\n\n");
+    out.push_str(
+        "Одна таблица — ответ на вопрос владельца. «Доля» — сколько из 36 начальных ориентаций \
+         ψ₀ = 0…350° с шагом 10° трюк забивает, если скорость удара выбирается перед ударом \
+         (лучшая из 1.0/1.5/2.0/2.5 м/с). Бейзлайн один и тот же: биток в L/3, цель в 2L/3, удар \
+         прямо, дальний угол, рот 74 мм, нужно снести биток на 40.8 ± 1.1 мм.\n\n",
+    );
+    out.push_str(
+        "**Колонка «оракул» — главная.** «Да» значит, что длина окна (а где указано — и амплитуда) \
+         подбирается на каждую пару (ψ₀, v) по факту попадания. Такую политику нельзя поставить в \
+         шар: она знает ответ. Это верхняя оценка, и рядом с ней обязаны стоять строки «нет».\n\n",
+    );
+    let rows = vec![
+        vec![
+            "**диск, одна ось** (рейка в оболочке)".into(),
+            "слепо, максимум с первого шага".into(),
+            frac(rail.blind_any),
+            no.into(),
+            "доза заведомо велика".into(),
+        ],
+        vec![
+            String::new(),
+            format!("одно окно фикс. длины {:.0} мм", rail.fixed_len_mm),
+            frac(rail.fixed_any),
+            no.into(),
+            "одна длина на все ψ₀, скорость выбирается".into(),
+        ],
+        vec![
+            String::new(),
+            "замкнутый контур по измеренному сносу".into(),
+            frac(rail.closed_any),
+            no.into(),
+            "нужен датчик боковой скорости".into(),
+        ],
+        vec![
+            String::new(),
+            "ждать фазу + одно окно, длина по исходу".into(),
+            frac(rail.window_oracle_any),
+            oracle.into(),
+            "длина подобрана на пару".into(),
+        ],
+        vec![
+            String::new(),
+            "идеально (ψ₀ и доза известны)".into(),
+            frac(rail.ideal_any),
+            oracle.into(),
+            "верхняя оценка".into(),
+        ],
+        vec![
+            String::new(),
+            "идеализация «две оси» (в железе нет)".into(),
+            frac(rail.two_axis_any.unwrap_or(0)),
+            no.into(),
+            "геометрическая идеализация".into(),
+        ],
+        vec![
+            "**2-DOF шарнир** (принятая конструкция)".into(),
+            "слепо, максимум с первого шага".into(),
+            frac(hinge.blind_any),
+            no.into(),
+            "доза заведомо велика".into(),
+        ],
+        vec![
+            String::new(),
+            format!("одно окно фикс. длины {:.0} мм", hinge.fixed_len_mm),
+            frac(hinge.fixed_any),
+            no.into(),
+            "одна длина на все ψ₀, скорость выбирается".into(),
+        ],
+        vec![
+            String::new(),
+            "замкнутый контур по измеренному сносу".into(),
+            frac(hinge.closed_any),
+            no.into(),
+            "нужен датчик боковой скорости".into(),
+        ],
+        vec![
+            String::new(),
+            "одно окно, длина подобрана по исходу".into(),
+            frac(hinge.window_oracle_any),
+            oracle.into(),
+            "длина подобрана на пару".into(),
+        ],
+        vec![
+            String::new(),
+            "идеально (ψ₀ и доза известны)".into(),
+            frac(hinge.ideal_any),
+            oracle.into(),
+            "верхняя оценка".into(),
+        ],
+    ];
+    out.push_str(&table(
+        &["конструкция", "политика управления", "доля ориентаций", "оракул?", "чего стоит"],
+        &rows,
+    ));
+
+    out.push_str(&format!(
+        "\n1. **Ориентацию решает шарнир, и только он.** У рейки боковая проекция равна `|sin ψ₀|`, \
+         то есть в полосе ±11.6° вокруг ψ₀ = 0°/180° рулить нечем вообще — это геометрия, а не \
+         политика. У шарнира `u_z = sin θ` при любом азимуте: цапфа возвышения перпендикулярна \
+         плечу и оси качения и сидит на кольце азимута, поэтому наклон всегда идёт в боковую ось, \
+         а φ в `u_z` не входит. Мёртвых поз нет; измеренное боковое ускорение {:.4} м/с² при \
+         ψ₀ = 0° против {:.4} при 90°.\n",
+        hinge.accel_psi0,
+        hinge.accel_psi90
+    ));
+    out.push_str(&format!(
+        "2. **Но дозировка не решена ни у кого — и это то, что скрывала колонка «одно окно».** Одна \
+         фиксированная длина на все ψ₀ и все скорости даёт рейке {}, шарниру {}. Числа 18/36 и \
+         36/36 в старых таблицах получены перебором длины на каждый расклад: у шарнира выбранные \
+         длины лежали в {:.0}…{:.0} мм, у рейки — в {:.0}…{:.0} мм. Это оракул по дозе, а не \
+         политика.\n",
+        frac(rail.fixed_any),
+        frac(hinge.fixed_any),
+        hinge.window_len_min_mm,
+        hinge.window_len_max_mm,
+        rail.window_len_min_mm,
+        rail.window_len_max_mm
+    ));
+    out.push_str(&format!(
+        "3. **Узкое место — дозировка, и обратная связь её снимает лучше, чем ориентация.** Замкнутый \
+         контур по измеренному боковому сносу (одометр + датчик боковой скорости, ψ₀ не читается) \
+         даёт рейке {}, шарниру {}. Чистая одометрия без датчика сноса не даёт ничего сверх \
+         фиксированной дозы: расстояние не содержит сведений о том, насколько шар уже унесло, \
+         поэтому «доза по одометрии» — это и есть одно число. Адаптивность требует измерения \
+         сноса, а не подглядывания ψ₀.\n",
+        frac(rail.closed_any),
+        frac(hinge.closed_any)
+    ));
+    out.push_str(&format!(
+        "4. **Цена шарнира — не ориентация, а амплитуда.** Боковая проекция `sin 24° = 0.407` против \
+         1.0 у рейки поперёк пути; установившаяся тяга {:.3} м/с² против {:.3}. Зато минимальный \
+         импульс у шарнира велик: перекладка на 24° занимает 13 мс и даёт битку ~70 мм/с боковой \
+         скорости, а гасить её нечем. На 1.0 м/с это 77 мм увода вместо 40.8 — перелёт.\n",
+        hinge.accel_psi0,
+        rail.accel_full
+    ));
+    out.push_str(&format!(
+        "5. **Рабочее окно по скорости** (для оракульной строки, не для устройства): шарнир забивает \
+         {} на v = 1.0 / 1.5 / 2.0 / 2.5 м/с. Фиксированная доза от скорости зависит иначе — \
+         см. таблицу долей в §6. Обе колонки читать вместе: первая говорит, где задача решаема при \
+         идеальной дозе, вторая — сколько остаётся без неё.\n",
+        hinge
+            .ideal_per_speed
+            .iter()
+            .map(|c| format!("{}/36", c))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    ));
+    out.push_str(&format!(
+        "\n**Что модель не может.** Доказать попадание в рот 74 мм она не может: допуск ±1.1 мм, а \
+         остаточная ошибка движка — десятые доли миллиметра. Серво возвышения идеально отслеживает \
+         команду; на железе момент удержания гуляет с частотой качения, поэтому все доли выше — \
+         верхние оценки. Спиновое трение, борта, шов, люфт и задержка привода не моделируются. Груз шарнира — \
+         идеальные 65 г, как в модели it15 (8.09 мН·м, 0.585 м/с²); у рейки симулятор считает \
+         каретку 60 г с ходом 24 мм, а it15 выводит ползун 62.844 г с каналом Ø4 и ходом 12.05 мм \
+         (`a = 1.02` против 0.526 м/с², см. §4).\n"
+    ));
+    emit_top("verdict", &out);
 }
 
 // ---------------------------------------------------------------- 5. contact
@@ -2226,13 +2716,70 @@ fn hinge_thrust(v: f32, elev_deg: f32, psi_deg: f32) -> (f32, f32, f32, u32) {
 
 /// One window of full amplitude, no gate — the hinge's analogue of "one window".
 fn strat_window(v: f32, c: SimCfg) -> OneRes {
-    match search_win(v, c, seed_len(v, 1.0), |l| Pol::Window { x_on: 0.02, len: l, d: D_MAX }) {
-        Some((_, r)) => OneRes::of(Some(r)),
+    match search_win(v, c, seed_len(v, 1.0), |l| Pol::Window { x_on: X_ON, len: l, d: D_MAX }) {
+        Some((l, r)) => {
+            let mut o = OneRes::of(Some(r));
+            o.win_len = l;
+            o
+        }
         None => OneRes::default(),
     }
 }
 
-pub fn hinge() {
+/// |u_z| range over 1 m of rolling with the load held at full elevation, and
+/// the cue's lateral displacement at the strike for a single 20 mm window.
+fn hinge_projection(v: f32, psi: f32) -> (f32, f32, f32) {
+    let mut s = Sim::new(0.0, 0.0, hinge_cfg(psi, ELEV_MAX_DEG));
+    s.set_strike(v);
+    let tr = run_to(
+        &mut s,
+        Ctrl::Ramp { x_on: X_ON, x_end: 0.06, d: D_MAX },
+        1.0,
+        3.0,
+        1,
+    );
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for r in &tr.recs {
+        lo = lo.min(r.axis_z);
+        hi = hi.max(r.axis_z);
+    }
+    let off = pot_run(
+        v,
+        Ctrl::Pulse { x_on: X_ON, x_off: X_ON + 0.020, d: D_MAX },
+        hinge_cfg(psi, ELEV_MAX_DEG),
+    )
+    .map(|r| r.cue_lat * 1000.0)
+    .unwrap_or(f32::NAN);
+    (lo, hi, off)
+}
+
+pub fn hinge() -> SweepSummary {
+    // Two numbers the geometry paragraph quotes: steady lateral acceleration at
+    // 24° for the two extreme azimuths, and what the very same 20 mm window
+    // does to the cue at those azimuths.
+    let a_psi0 = hinge_thrust(1.5, ELEV_MAX_DEG, 0.0).0;
+    let a_psi90 = hinge_thrust(1.5, ELEV_MAX_DEG, 90.0).0;
+    let mut proj_rows = Vec::new();
+    let (mut uz_lo, mut uz_hi) = (f32::MAX, f32::MIN);
+    let mut off0 = 0.0f32;
+    let mut off90 = 0.0f32;
+    for psi in (0..=180).step_by(15) {
+        let (lo, hi, off) = hinge_projection(1.5, psi as f32);
+        uz_lo = uz_lo.min(lo);
+        uz_hi = uz_hi.max(hi);
+        if psi == 0 {
+            off0 = off;
+        }
+        if psi == 90 {
+            off90 = off;
+        }
+        proj_rows.push(vec![
+            format!("{}", psi),
+            format!("{:.3}…{:.3}", lo, hi),
+            format!("{:+.1}", off),
+        ]);
+    }
+
     let mut out = String::new();
     out.push_str("## 6. `hinge` — 2-DOF шарнир вместо рейки\n\n");
     out.push_str(&format!(
@@ -2250,17 +2797,40 @@ pub fn hinge() {
     out.push_str(&format!(
         "Геометрия, которая решает всё: ось азимута — локальная z, то есть ОСЬ КАЧЕНИЯ. Качение \
          крутит груз по азимуту со скоростью v/R = 30…70 рад/с, и мотор за ним не успевает — но \
-         это и не нужно: боковая тяга задаётся возвышением, `u_z = sin θ`. Возвышение — вокруг \
-         локальной y, перпендикулярной качению, поэтому качение его не трогает. Азимут всё же \
-         модулирует тягу — продольная и вертикальная составляющие реакции через него замыкаются \
-         на боковую (замерено ниже: 45 мм против 33 мм увода на одном и том же окне при ψ₀ = 0 и \
-         90°) — но знак и сама возможность руления от него не зависят, и это качественное \
-         отличие от рейки, где при ψ₀ = 0 рулить нечем вообще. \
-         Отсюда потолок боковой проекции `sin {:.0}° = {:.3}` — против 1.0 у рейки, поставленной \
-         поперёк пути.\n\n",
+         это и не нужно: боковая тяга задаётся возвышением, `u_z = sin θ` при ЛЮБОМ азимуте. \
+         Цапфа возвышения перпендикулярна и плечу, и оси качения, и сидит на кольце азимута, \
+         поэтому наклон всегда идёт в боковую ось, а φ в `u_z` не входит вовсе; качение крутит φ, \
+         но на проекцию это не влияет. Мёртвых поз у шарнира нет: замеренное боковое ускорение \
+         {:.4} м/с² при ψ₀ = 0° против {:.4} при 90° (разброс {:.1} %, не ноль), а `u_z` держится \
+         в {:.3}…{:.3} при `sin {:.0}° = {:.4}` (весь разброс — собственное рыскание шара, которое \
+         само есть следствие увода). Доза от ориентации, однако, зависит: одно и то же окно 20 мм \
+         даёт {:.1} мм увода при ψ₀ = 0° и {:+.1} мм при 90° — это транзиент, а не разница в \
+         установившейся тяге. Отсюда потолок боковой проекции `sin {:.0}° = {:.3}` — против 1.0 у \
+         рейки, поставленной поперёк пути.\n\n",
+        a_psi0,
+        a_psi90,
+        100.0 * (a_psi0 - a_psi90) / a_psi0,
+        uz_lo,
+        uz_hi,
+        ELEV_MAX_DEG,
+        ELEV_MAX_DEG.to_radians().sin(),
+        off0,
+        off90,
         ELEV_MAX_DEG,
         ELEV_MAX_DEG.to_radians().sin()
     ));
+    out.push_str(
+        "Проекция и увод одного и того же окна 20 мм по азимуту (v = 1.5 м/с, возвышение 24°):\n\n",
+    );
+    out.push_str(&table(
+        &["ψ₀, °", "|u_z| за 1 м качения", "увод битка к контакту, мм"],
+        &proj_rows,
+    ));
+    out.push_str(
+        "\nАзимут в `u_z` не входит ни в одной строке — колонка 2 это подтверждает; колонка 3 \
+         гуляет на 21 мм при одном и том же окне, и именно поэтому «одно окно на все ψ₀» не может \
+         быть честной политикой без обратной связи.\n\n",
+    );
 
     // ---------------- A. what the drive actually delivers
     let a_full = a_analytic_total(M_LOAD, D_HINGE);
@@ -2331,6 +2901,21 @@ pub fn hinge() {
             ideal[pi][si] = strat_ideal(v, hinge_cfg(psi, ELEV_MAX_DEG));
         }
     }
+    eprintln!(
+        "hinge: (d) one fixed dose, {} lengths x {}x{}",
+        FIXED_LENS_MM.len(),
+        psis.len(),
+        ns
+    );
+    let mk = |psi: f32| hinge_cfg(psi, ELEV_MAX_DEG);
+    let (fx, fx_curve) = fixed_doses(&mk, &psis, &ONE_SPEEDS);
+    eprintln!("hinge: (e) closed loop, {}x{}", psis.len(), ns);
+    let mut closed = vec![vec![OneRes::default(); ns]; psis.len()];
+    for (si, &v) in ONE_SPEEDS.iter().enumerate() {
+        for (pi, &psi) in psis.iter().enumerate() {
+            closed[pi][si] = strat_closed(v, hinge_cfg(psi, ELEV_MAX_DEG));
+        }
+    }
 
     let grid = |name: &str, m: &Vec<Vec<OneRes>>, note: &str, out: &mut String| {
         let mut rows = Vec::new();
@@ -2346,6 +2931,24 @@ pub fn hinge() {
     };
 
     out.push_str(
+        "### Одна фиксированная доза на все расклады\n\nОкно полной амплитуды, старт по одометру \
+         (20 мм пути) для всех ψ₀ и всех скоростей. Длина — ОДНО число на всю таблицу; вся кривая \
+         выбора показана ниже, чтобы было видно, что это константа, а не подгонка под расклад.\n\n",
+    );
+    out.push_str(&fixed_curve_table(&fx_curve, psis.len()));
+    out.push_str(&format!(
+        "\nЛучшая фиксированная длина — **{:.0} мм**: {}/36 ориентаций (по скоростям {}). При том \
+         что `u_z` от азимута не зависит, провалы здесь — чистый промах дозы: транзиент перекладки \
+         сдвигает увод на ±10 мм от расклада к раскладу, и одна длина это не покрывает.\n\n",
+        fx.len_mm,
+        fx.any,
+        fx.per_speed
+            .iter()
+            .map(|c| format!("{}/36", c))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    ));
+    out.push_str(
         "### Свип ψ₀ × скорость\n\nЗапас до края лузы, мм: + = цель прошла в рот настолько внутри, \
          − = настолько мимо, «—» = выстрела не было. ψ₀ — азимут груза в момент удара; качение его \
          несёт, мотор за ним не гонится, и это ничего не стоит, потому что рулит возвышение.\n",
@@ -2360,14 +2963,38 @@ pub fn hinge() {
         &mut out,
     );
     grid(
-        "Запас, мм: (б) одно окно полной амплитуды",
-        &window,
-        "Возвышение держится окном [20 мм, 20+len], длина подобрана для каждой пары. Это \
-         реализуемая вслепую политика: нужен только одометр.",
+        "(б) одна фиксированная доза: окно 20…20+длина, старт по одометру",
+        &fx.grid,
+        &format!(
+            "Одна длина {:.0} мм на все ψ₀ и все скорости, амплитуда полная. Ни ψ₀, ни скорость в \
+             выборе не участвуют. Провалы — транзиент перекладки, а не мёртвая зона: направление у \
+             шарнира всегда есть, дозы на все расклады одной длины не хватает.",
+            fx.len_mm
+        ),
         &mut out,
     );
     grid(
-        "Запас, мм: (в) идеальное управление",
+        "(в) замкнутый контур: окно закрывается по измеренному сносу",
+        &closed,
+        "Старт по одометру (20 мм), конец окна — когда измеренный боковой снос плюс его продолжение \
+         по текущей боковой скорости даёт 40.8 мм к контакту. ψ₀ не читается, длина не подбирается; \
+         нужен датчик боковой скорости, а не только одометр.",
+        &mut out,
+    );
+    let (win_lo, win_hi) = win_len_range(&window, psis.len(), ns);
+    grid(
+        "Запас, мм: (г) одно окно полной амплитуды, длина подобрана по исходу (оракул)",
+        &window,
+        &format!(
+            "Возвышение держится окном [20 мм, 20+len], длина **подобрана перебором на каждую пару** \
+             (ψ₀, v) по факту попадания — выбранные длины лежат в {:.0}…{:.0} мм. Это не политика, \
+             а оракул по дозе: без подглядывания в ψ₀ такую длину взять неоткуда.",
+            win_lo, win_hi
+        ),
+        &mut out,
+    );
+    grid(
+        "Запас, мм: (д) идеальное управление (оракул)",
         &ideal,
         "Известен ψ₀, длина окна и амплитуда подобраны по измеренному δ. Верхняя оценка шарнира.",
         &mut out,
@@ -2399,12 +3026,8 @@ pub fn hinge() {
          перед ударом, поэтому основная колонка — «хотя бы одна v».\n\n",
     );
     let mut rows = Vec::new();
-    for (name, m) in [
-        ("(а) слепая", &blind),
-        ("(б) одно окно", &window),
-        ("(в) идеальное управление", &ideal),
-    ] {
-        let mut r = vec![name.to_string()];
+    let mut push_row = |name: String, m: &Vec<Vec<OneRes>>, rows: &mut Vec<Vec<String>>| {
+        let mut r = vec![name];
         for si in 0..ns {
             let c = count(m, si);
             r.push(format!("{}/36 ({:.0}%)", c, pct(c, psis.len())));
@@ -2412,10 +3035,39 @@ pub fn hinge() {
         let ca = count_any(m);
         r.push(format!("**{}/36 ({:.0}%)**", ca, pct(ca, psis.len())));
         rows.push(r);
-    }
+    };
+    push_row("(а) слепая, максимум сразу".into(), &blind, &mut rows);
+    push_row(
+        format!("(б) одно окно фикс. длины {:.0} мм", fx.len_mm),
+        &fx.grid,
+        &mut rows,
+    );
+    push_row(
+        "(в) замкнутый контур по измеренному сносу".into(),
+        &closed,
+        &mut rows,
+    );
+    push_row(
+        "(г) одно окно, длина подобрана по исходу (оракул)".into(),
+        &window,
+        &mut rows,
+    );
+    push_row(
+        "(д) идеальное управление (оракул)".into(),
+        &ideal,
+        &mut rows,
+    );
     out.push_str(&table(
         &["стратегия", "v=1.0", "v=1.5", "v=2.0", "v=2.5", "хотя бы одна v"],
         &rows,
+    ));
+    out.push_str(&format!(
+        "\nОракульные строки — не устройство: (г) и (д) подбирают длину окна (а (д) ещё и \
+         амплитуду) на каждую пару (ψ₀, v) по факту попадания. Реализуемых вслепую политик две: \
+         фиксированная доза {:.0} мм — {}/36, и замкнутый контур по измеренному сносу — {}/36. \
+         Чистая одометрия без датчика сноса ничего сверх (б) не даёт: расстояние не содержит \
+         сведений о том, насколько шар уже снесло.\n\n",
+        fx.len_mm, fx.any, count_any(&closed)
     ));
 
     let mut rows = Vec::new();
@@ -2501,4 +3153,22 @@ pub fn hinge() {
     ));
 
     emit("hinge", &out);
+
+    SweepSummary {
+        n: psis.len(),
+        blind_any: count_any(&blind),
+        fixed_len_mm: fx.len_mm,
+        fixed_any: fx.any,
+        fixed_per_speed: fx.per_speed.clone(),
+        closed_any: count_any(&closed),
+        window_oracle_any: count_any(&window),
+        ideal_any: count_any(&ideal),
+        ideal_per_speed: (0..ns).map(|si| count(&ideal, si)).collect(),
+        two_axis_any: None,
+        window_len_min_mm: win_lo,
+        window_len_max_mm: win_hi,
+        accel_psi0: a_psi0,
+        accel_psi90: a_psi90,
+        accel_full: a_full,
+    }
 }

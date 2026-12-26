@@ -482,8 +482,9 @@ impl Sim {
         let rot = *rb.rotation();
         let pos = rb.translation();
         let (axis, off) = if let Some(h) = self.hinge.as_ref() {
+            // Single source of truth for the projection: `Hinge::off_world`.
             let u = rot.mul_vec3(h.dir_local());
-            (u, h.d * u.z)
+            (u, h.off_world(rot))
         } else {
             let axis = rot.mul_vec3(self.joint_axis_local);
             let off = match self.slider {
