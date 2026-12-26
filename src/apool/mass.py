@@ -1819,7 +1819,7 @@ def summary(spec=None):
              % (P.RADIAL_D_BAND_MM[0], P.RADIAL_D_BAND_MM[1], max_offset_mm(s))),
             ("ход 0→12.05 мм", "%.0f мс на шине %.1f В (цель ≤96)"
              % (radial.stroke_time_ms(s), P.MS_BATT_V)),
-            ("полный цикл туда-обратно", "%.0f мс (ход %.0f + возврат %.0f) — %s"
+            ("полный цикл туда-обратно", "%.1f мс (ход %.1f + возврат %.1f) — %s"
              % (radial.cycle_time_ms(s), radial.stroke_time_ms(s),
                 radial.return_time_ms(s),
                 "влезает" if radial.cycle_time_ms(s) <= P.RADIAL_CYCLE_LIMIT_MS

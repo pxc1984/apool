@@ -117,9 +117,9 @@ def notes():
         (f"Парковка e = {e_park:.3f} мм без тока (кольцо {mass.ring_g(s):.1f} г), полный ход "
          f"e = {e_full:.3f} мм, v_min = {mass.v_min_for_e_mm(e_full, s):.3f} м/с; "
          f"рабочая полоса выноса d = {lo:.1f}…{hi:.1f} мм (наш {s.stroke_mm:.2f} — в полосе)."),
-        (f"Ход {t:.0f} мс на {P.MS_BATT_V:.1f} В и "
-         f"{radial.stroke_time_s(s, 2*P.MS_BATT_V)*1000:.0f} мс на 2S, возврат пружиной "
-         f"{tr:.0f} мс без тока; полный цикл {radial.cycle_time_ms(s):.0f} мс — за окном "
+        (f"Ход {t:.1f} мс на {P.MS_BATT_V:.1f} В и "
+         f"{radial.stroke_time_s(s, 2*P.MS_BATT_V)*1000:.1f} мс на 2S, возврат пружиной "
+         f"{tr:.1f} мс без тока; полный цикл {radial.cycle_time_ms(s):.1f} мс — за окном "
          f"{P.RADIAL_CYCLE_LIMIT_MS:.0f} мс, лечение: перекидная пружина 58 мс / кулачок 57 мс."),
         (f"Пик {radial.peak_current_a(s):.2f} А / {radial.peak_power_w(s):.2f} Вт, "
          f"удержание выноса {radial.hold_current_a(s)*1000:.0f} мА (в парковке 0), "
