@@ -487,6 +487,30 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertLessEqual(tol[0], win[0])
                 self.assertLessEqual(win[1], tol[1])
 
+    def test_far_offset_comes_from_the_mouth_formula(self):
+        """b_треб выводится из полосы |3x−4y| ≤ 12a/L при e = 0, а не «6R/5».
+
+        Прежде `far_offset_mm` возвращал `1.2 * D/2`, а тест повторял 1.2 —
+        получалось утверждение, проверяющее само себя (ревью it7, находка 9).
+        Здесь b сверяется с направлением `AIM_DIR` и с формулой допуска: b —
+        это `_offset_from_e(0, R)`, то есть та же функция, что даёт границы.
+        """
+        for s in BOTH:
+            with self.subTest(article=s.key):
+                R = s.D_mm / 2.0
+                b = mass.far_offset_mm(s)
+                # b = 2R·y, где y — вторая компонента направления линии центров
+                self.assertAlmostEqual(b, 2.0 * R * mass.AIM_DIR[1], places=12)
+                self.assertAlmostEqual(b, 2.0 * R * math.sin(math.atan(3.0 / 4.0)),
+                                       places=12)
+                self.assertAlmostEqual(b, mass._offset_from_e(0.0, R), places=12)
+                # b лежит ВНУТРИ полосы допуска, а не на её краю
+                lo, hi = mass.offset_tolerance_mm(s)
+                self.assertLess(lo, b)
+                self.assertLess(b, hi)
+        self.assertAlmostEqual(mass.far_offset_mm(P.PYR68), 40.80, places=2)
+        self.assertAlmostEqual(mass.far_offset_mm(P.POOL57), 34.29, places=2)
+
     def test_speed_ceiling_follows_feasible_criterion(self):
         for s in BOTH:
             s_m, b_mm = mass.speed_limit_geometry(s)
