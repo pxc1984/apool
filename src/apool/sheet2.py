@@ -112,40 +112,40 @@ def plot(x0, y0, w, h, title, xlab, ylab, series, xlim, ylim,
 
 def _p1():
     """Поправка курса: сколько сантиметров промаха снимает один импульс."""
-    xs = [0.3 + i * (1.3 / 129.0) for i in range(130)]
+    xs = [0.2 + i * (1.4 / 139.0) for i in range(140)]
     s10 = [(x, control.lateral_capacity(x, 1.0) * 100.0) for x in xs]
     s15 = [(x, control.lateral_capacity(x, 1.5) * 100.0) for x in xs]
     dots = [(P.NOMINAL_ROLL, control.lateral_capacity(P.NOMINAL_ROLL, 1.0) * 100.0,
              f"{control.lateral_capacity(P.NOMINAL_ROLL, 1.0)*100:.0f} см")]
     return plot(COL[0], ROW[0], PW, PH,
-                "1. ПОПРАВКА КУРСА: сколько сантиметров промаха снимает импульс",
+                "1. ПОПРАВКА КУРСА: чем медленнее кат, тем больше рычаг",
                 "скорость ката, м/с", "поправка, см",
                 [("осталось 1.0 м", s10, "fg"), ("осталось 1.5 м", s15, "fg-dash")],
-                (0.3, 1.6), (0, 75), dots=dots)
+                (0.2, 1.6), (0, 35), dots=dots)
 
 
 def _p2():
     """Доступное Δv: до 1 м/с ограничено маховиком, выше — гироскопией."""
     xs = [0.3 + i * (1.7 / 129.0) for i in range(130)]
-    cur = [(x, control.dv_friction_limited(x) * 100.0) for x in xs]
+    cur = [(x, control.dv_friction_limited(x) * 1000.0) for x in xs]
     return plot(COL[1], ROW[0], PW, PH,
-                "2. ЧЕМ БЫСТРЕЕ КАТИТСЯ, ТЕМ ХУЖЕ СЛУШАЕТСЯ",
-                "скорость ката, м/с", "Δv за импульс, см/с",
-                [("предел сцепления", cur, "fg")],
-                (0.3, 2.0), (0, 16),
-                hlines=[(control.max_delta_v() * 100.0, "бюджет маховика")])
+                "2. ЗА ОДИН СБРОС: 40 мм/с от маховика, выше 1 м/с режет сцепление",
+                "скорость ката, м/с", "Δv за импульс, мм/с",
+                [("доступное Δv", cur, "fg")],
+                (0.3, 2.0), (0, 45),
+                hlines=[(control.max_delta_v() * 1000.0, "бюджет маховика")])
 
 
 def _p3():
     """Радиус поворота: рулится только на малой скорости."""
-    xs = [0.10 + i * (0.70 / 99.0) for i in range(100)]
-    two = [(x, min(control.turn_radius(x, 2), 1.2)) for x in xs]
-    one = [(x, min(control.turn_radius(x, 1), 1.2)) for x in xs]
+    xs = [0.10 + i * (0.50 / 99.0) for i in range(100)]
+    two = [(x, control.turn_radius(x, 2)) for x in xs]
+    one = [(x, control.turn_radius(x, 1)) for x in xs]
     return plot(COL[0], ROW[1], PW, PH,
                 "3. РУЛЬ: радиус поворота, шар на клавишах",
                 "скорость ката, м/с", "радиус, м",
                 [("две оси", two, "fg"), ("одна ось", one, "fg-dash")],
-                (0.1, 0.8), (0, 1.2), legend="tl")
+                (0.1, 0.6), (0, 3.2), legend="tl")
 
 
 def _p4():

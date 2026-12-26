@@ -253,17 +253,18 @@ def summary_table():
     rows = [
         ("момент инерции", f"{ball.inertia_ratio()*100:.0f}% от сплошного шара"),
         ("масса / диаметр", f"{P.BALL_M:.1f} г / {P.BALL_D:.2f} мм"),
-        ("боковая поправка", f"{control.lateral_capacity()*100:.0f} см на 1 м пути"),
+        ("поправка при 1 м/с", f"{control.lateral_capacity(1.0, 1.0)*100:.0f} см на 1 м пути"),
+        ("поправка при 0.5 м/с", f"{control.lateral_capacity(0.5, 1.0)*100:.0f} см на 1 м пути"),
         ("дальность при 1 м/с", f"+{abs(control.range_change(1.0, control.max_delta_v()))*100:.0f} / "
                                f"-{abs(control.range_change(1.0, -control.max_delta_v()))*100:.0f} см"),
         ("порог трения сукна", f"{control.friction_torque()*1000:.1f} мН·м"),
         ("чистый режим маховика", f"{P.OMEGA_CLEAN_RPM} об/мин"),
         ("раскрутка до него", f"{control.windup_time(P.OMEGA_CLEAN_RPM)*1000:.0f} мс"),
-        ("энергия цикла", f"{control.pulse_energy_j(0.03)*1000:.2f} мДж"),
+        ("энергия цикла", f"{control.pulse_energy_j(0.005)*1000:.2f} мДж"),
         ("оборот шара при 1 м/с", f"{control.revolution_period(1.0)*1000:.0f} мс"),
     ]
     return _table(192.0, 82.0, 97.0, [("", 0.52, "start"), ("", 0.48, "end")],
-                  [(k, v) for k, v in rows], row_h=3.7, head_h=1.2, size=1.9,
+                  [(k, v) for k, v in rows], row_h=3.45, head_h=1.2, size=1.85,
                   title="ЧТО СХОДИТСЯ")
 
 

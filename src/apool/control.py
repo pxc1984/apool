@@ -22,9 +22,27 @@ def rolling_spin(v):
     return v / outer_r()
 
 
+def effective_arm():
+    """Плечо, на котором момент импульса превращается в кат: (1+2/5)·m·r.
+
+    Ключевая поправка к первой редакции модели. Импульс от маховика — это
+    чистая пара: шар получает угловую скорость ΔL/I, но НЕ скорость. Дальше
+    трение о сукно подтягивает кат, и момент импульса относительно пятна
+    контакта сохраняется: I·ω + m·v·r = const. Отсюда Δv = ΔL/(1.4·m·r),
+    то есть ровно в 3.5 раза меньше, чем ΔL·r/I (формула без проскальзывания,
+    которая была в модели раньше). Тот же коэффициент 2/7, что и в КПД спина.
+    """
+    return (ball_inertia() + (P.BALL_M / 1000.0) * outer_r() ** 2) / outer_r()
+
+
+def spin_to_roll():
+    """КПД превращения чистого спина в кат — ровно 2/7 по энергии и по скорости."""
+    return 2.0 / 7.0
+
+
 def momentum_for(distance_m):
-    """Момент импульса, который надо передать шару. ΔL = I·Δomega."""
-    return ball_inertia() * rolling_spin(rolling_speed(distance_m))
+    """Момент импульса, который надо передать шару, чтобы он проехал distance_m."""
+    return effective_arm() * rolling_speed(distance_m)
 
 
 def wheel_spin_for(distance_m):
@@ -61,12 +79,15 @@ def revolution_period(v):
     return 2.0 * math.pi / rolling_spin(v)
 
 
-def gyro_parasite(v):
-    """Паразитный гиромомент от раскрученного маховика: omega_шара × L_маховика.
+def gyro_parasite(v, rpm=None):
+    """Паразитный гиромомент от раскрученного маховика: ω_шара × L_маховика.
 
-    Пока он ниже порога трения, шар катится ровно. Выше — начинает «гулять».
+    Считается на рабочей точке — на пределе чистого режима, а не на «удобной»
+    поправке: именно там он по определению равен порогу трения, и это
+    единственная причина, по которой предел вообще существует.
     """
-    l_wheel = rotor_inertia() * wheel_spin_for(0.03)[0]
+    rpm = P.OMEGA_CLEAN_RPM if rpm is None else rpm
+    l_wheel = rotor_inertia() * rpm * 2.0 * math.pi / 60.0
     return rolling_spin(v) * l_wheel
 
 
@@ -94,7 +115,7 @@ def max_delta_v(omega=None):
     сильнее, чем мы им управляем.
     """
     l_wheel = rotor_inertia() * (omega_clean() if omega is None else omega)
-    return l_wheel * outer_r() / ball_inertia()
+    return l_wheel / effective_arm()
 
 
 def lateral_capacity(v=None, span=None):
@@ -106,20 +127,20 @@ def lateral_capacity(v=None, span=None):
     """
     v = P.NOMINAL_ROLL if v is None else v
     span = P.TARGET_SPAN_M if span is None else span
-    return max_delta_v() * span / v
+    return dv_friction_limited(v) * span / v
 
 
-def lateral_table(v=None, span=None):
-    """Строки отчёта: (поправка см, нужное Δv⊥, ΔL, об/мин, импульс мс)."""
-    v = P.NOMINAL_ROLL if v is None else v
+def envelope(vs=(0.25, 0.5, 0.75, 1.0, 1.5, 2.0), span=None):
+    """Огибающая по скоростям ката: (v, доступное Δv, поправка, сдвиг дальности).
+
+    Скорости в строках не пропорциональны, поэтому таблица несёт информацию:
+    Δv упирается в маховик до 1 м/с и падает как 1/v выше, поправка — как 1/v².
+    """
     span = P.TARGET_SPAN_M if span is None else span
     out = []
-    for cm in P.TARGETS_CM:
-        d = cm / 100.0
-        dv = d * v / span
-        l = ball_inertia() * dv / outer_r()
-        out.append((cm, dv, l, l / rotor_inertia() * 60.0 / (2.0 * math.pi),
-                    l / P.TAU_DUMP * 1000.0))
+    for v in vs:
+        dv = dv_friction_limited(v)
+        out.append((v, dv, span * dv / v, range_change(v, dv)))
     return out
 
 
@@ -138,12 +159,12 @@ def stop_speed():
 
 
 def table():
-    """Строки для печати/отчёта: (цель см, v, ΔL, об/мин, сброс мс, дрейф °)."""
+    """Строки для печати/отчёта: (цель мм, v, ΔL, об/мин, сброс мс, дрейф °)."""
     out = []
-    for cm in P.TARGETS_CM:
-        d = cm / 100.0
+    for mm in P.TARGETS_MM:
+        d = mm / 1000.0
         _, rpm = wheel_spin_for(d)
-        out.append((cm, rolling_speed(d), momentum_for(d), rpm,
+        out.append((mm, rolling_speed(d), momentum_for(d), rpm,
                     dump_time(d) * 1000.0, phase_drift_deg(d)))
     return out
 
@@ -157,15 +178,26 @@ def table():
 # управляется ли направление.
 # ---------------------------------------------------------------------------
 
-def dv_friction_limited(v):
-    """Сколько Δv можно дать на скорости v, не сорвав шар в «гуляние».
+def clean_authority(v):
+    """Предел по сцеплению: какое Δv вообще можно приложить на скорости v.
 
-    Паразитный гиромомент Ω×L не должен превышать порог трения, поэтому
-    допустимый ΔL падает как 1/v: быстрый шар почти не слушается.
+    Паразитный гиромомент Ω×L не должен превышать порог трения, откуда
+    L ≤ τ_трения/Ω, а Δv = L/(1.4·m·r). Итог в замкнутой форме:
+
+        Δv = μ·g·r / (1.4·v)
+
+    Обрати внимание: маховик из формулы выпал. На скорости выше ~1 м/с
+    управляемость ограничивает не мотор, а трение о сукно — сколько момента
+    ни запасай, больше сукно не отдаст.
     """
     if v <= 1e-9:
         return max_delta_v()
-    return min(max_delta_v(), friction_torque() * outer_r() ** 2 / (v * ball_inertia()))
+    return friction_torque() * outer_r() / (v * effective_arm())
+
+
+def dv_friction_limited(v):
+    """Меньшее из двух: что даёт маховик и что даёт сцепление."""
+    return min(max_delta_v(), clean_authority(v))
 
 
 def cycle_time(v, axes=2):

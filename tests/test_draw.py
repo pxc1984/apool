@@ -54,7 +54,7 @@ class ChartsTest(unittest.TestCase):
         self.assertIn('viewBox="0 0 297.0 210.0"', self.svg)
 
     def test_four_plots(self):
-        for n in ("1. ПОПРАВКА КУРСА", "2. ЧЕМ БЫСТРЕЕ", "3. РУЛЬ", "4. ШАР ДОЕХАЛ"):
+        for n in ("1. ПОПРАВКА КУРСА", "2. ЗА ОДИН СБРОС", "3. РУЛЬ", "4. ШАР ДОЕХАЛ"):
             self.assertIn(n, self.svg)
 
     def test_curves_are_dense(self):

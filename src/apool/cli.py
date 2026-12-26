@@ -12,7 +12,7 @@
 import sys
 
 from . import params as P
-from . import ball, control, impact, vision
+from . import ball, control, drive, impact, vision
 
 
 def fmt_row(cols, widths):
@@ -38,20 +38,17 @@ def report():
         f"(неувязка {ball.closure_error():+.6f} г)")
     add("")
 
-    add("ВОЗМОЖНОСТИ (боковая поправка на остатке пути %.1f м при %.1f м/с)"
-        % (P.TARGET_SPAN_M, P.NOMINAL_ROLL))
-    add(fmt_row(["поправка", "Δv⊥, м/с", "ΔL, кг·м²/с", "маховик", "импульс"],
-                [9, 9, 12, 11, 9]))
-    for cm, dv, l, rpm, tms in control.lateral_table():
-        add(fmt_row([f"{cm:.0f} см", f"{dv:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин",
-                     f"{tms:.1f} мс"], [9, 9, 12, 11, 9]))
-    add(f"  предел чистого режима: Δv {control.max_delta_v():.3f} м/с "
-        f"({P.OMEGA_CLEAN_RPM} об/мин) -> боковая поправка {control.lateral_capacity()*100:.0f} см")
-    add(f"  предел по подшипникам: {P.OMEGA_BURST_RPM} об/мин -> "
-        f"Δv {control.max_delta_v(control.omega_burst()):.3f} м/с, но с уводом")
-    add(f"  дальность битка при 1 м/с: +{abs(control.range_change(1.0, control.max_delta_v()))*100:.0f} / "
-        f"-{abs(control.range_change(1.0, -control.max_delta_v()))*100:.0f} см")
-    add(f"  гасит себя полностью при v < {control.stop_speed():.2f} м/с")
+    add("ВОЗМОЖНОСТИ — замкнутая форма, не таблица пропорций")
+    add(f"  управление моментом: Δv = ΔL/(1.4·m·r), КПД спина в кат {control.spin_to_roll():.4f} = 2/7")
+    add(f"  предел сцепления: Δv = μ·g·r/(1.4·v) = {control.clean_authority(1.0)*1000:.1f} мм/с при 1 м/с")
+    add(f"  поправка курса: d = s·Δv/v = s·μ·g·r/(1.4·v²) — падает как квадрат скорости")
+    add(fmt_row(["кат", "Δv, мм/с", "поправка", "сдвиг дальн."], [7, 10, 12, 12]))
+    for v, dv, d, ds in control.envelope():
+        add(fmt_row([f"{v:.2f}", f"{dv*1000:>8.1f}", f"{d*100:>9.1f} см", f"{ds*100:>9.0f} см"],
+                    [7, 10, 12, 12]))
+    add(f"  остаток пути {P.TARGET_SPAN_M:.1f} м; за один сброс маховик даёт "
+        f"{control.max_delta_v()*1000:.1f} мм/с")
+    add(f"  гасит себя полностью только при v < {control.stop_speed()*1000:.0f} мм/с")
     add("")
 
     add("ПРИВОД")
@@ -59,17 +56,28 @@ def report():
     add(f"  порог трения сукна {control.friction_torque()*1000:.2f} мН·м")
     add(f"  пиковый момент сброса {P.TAU_DUMP*1000:.0f} мН·м")
     add("")
-    add("СДВИГ СО СТОЯНКИ (отдельный трюк: шар трогается с места сам)")
-    add(fmt_row(["цель", "v, м/с", "ΔL, кг·м²/с", "маховик", "сброс", "дрейф"],
-                [6, 8, 12, 11, 9, 7]))
-    for cm, v, l, rpm, tms, drift in control.table():
-        add(fmt_row([f"{cm:.0f} см", f"{v:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин",
-                     f"{tms:.1f} мс", f"{drift:.1f}°"], [6, 8, 12, 11, 9, 7]))
-    add(f"  раскрутка до 600 об/мин без сдвига шара: {control.windup_time(600)*1000:.0f} мс")
+    add("СДВИГ СО СТОЯНКИ (сколько надо оборотов, чтобы стронуть шар с места)")
+    add(fmt_row(["цель", "v, м/с", "ΔL, кг·м²/с", "маховик", "режим", "сброс"],
+                [6, 8, 12, 11, 9, 8]))
+    for mm, v, l, rpm, tms, drift in control.table():
+        regime = "чисто" if rpm <= P.OMEGA_CLEAN_RPM else (
+            "гуляет" if rpm <= P.OMEGA_BURST_RPM else "нет")
+        add(fmt_row([f"{mm:.0f} мм", f"{v:.3f}", f"{l:.2e}", f"{rpm:.0f} об/мин",
+                     regime, f"{tms:.1f} мс"], [6, 8, 12, 11, 9, 8]))
+    add(f"  раскрутка до {P.OMEGA_CLEAN_RPM} об/мин без сдвига шара: "
+        f"{control.windup_time(P.OMEGA_CLEAN_RPM)*1000:.0f} мс")
     add(f"  гиро-паразит на пределе чистого режима: "
         f"{35.0*ball.rotor_inertia()*control.omega_clean()*1000:.1f} мН·м "
         f"(порог трения {control.friction_torque()*1000:.1f})")
     add(f"  энергия импульса на 3 см: {control.pulse_energy_j(0.03)*1000:.2f} мДж")
+    add("")
+
+    add("КАК ПОЛУЧАЕТСЯ МОМЕНТ (магнитная цепь -> ток -> провод -> сборка)")
+    for what, val, why in drive.chain():
+        add(f"  {what:<24} {val:<22} {why}")
+    add(f"  {'выбор витков:':<24} ток / R фазы / шина")
+    for n, i, r, u in drive.table():
+        add(f"    {n:>2} витков                {i:>5.1f} А  {r:>5.2f} Ом  {u:>5.2f} В")
     add("")
 
     add("УДАР")
@@ -89,8 +97,10 @@ def report():
     add(f"  задержка цепочки {vision.latency_ms():.0f} мс = "
         f"{vision.travel_during_latency(1.0)*100:.0f} см хода при 1 м/с")
     add("")
-    add("ВЫВОД: управление возможно только моментом (спин -> кат через трение), "
-        "бюджет коррекции 2..5 см закрывает ошибку прицела.")
+    add(f"ВЫВОД: управление только моментом (спин -> кат через трение). На 1 м/с шар "
+        f"снимает {control.lateral_capacity(1.0)*100:.0f} см промаха за метровый остаток — "
+        f"это ошибка прицела 1°, и на медленном кате 0.5 м/с уже "
+        f"{control.lateral_capacity(0.5)*100:.0f} см.")
     return "\n".join(out)
 
 
