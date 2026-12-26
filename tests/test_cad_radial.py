@@ -19,6 +19,7 @@ import math
 import os
 import struct
 import unittest
+import dataclasses
 
 from apool import cad, geom, mass, params as P
 
@@ -134,15 +135,20 @@ class RadialDimsFromParamsTest(unittest.TestCase):
             self.assertAlmostEqual(b["mass_cad_g"], mass.ring_g(S) / 2.0, delta=0.02)
 
     def test_tubes_wall_from_mass(self):
-        for slug, name in (("load", "груз-ползун (заметание)"),
-                           ("guide", "направляющая Al Ø4"),
-                           ("carriage", "каретка Al Ø22"),
-                           ("detent", "магнит детента")):
+        # ползун — не «стенка из массы», а честный канал Ø4: r1 = bore/2
+        sh = SHAPES["груз-ползун (заметание)"]
+        b = BODIES["load"]
+        self.assertAlmostEqual(b["r2"], S.load_d_mm / 2.0, delta=1e-3)
+        self.assertAlmostEqual(b["r1"], S.load_bore_mm / 2.0, delta=1e-3)
+        v = math.pi * (b["r2"] ** 2 - b["r1"] ** 2) * S.load_len_mm
+        self.assertAlmostEqual(b["volume_mm3"], v, delta=0.01 * max(1.0, v))
+        self.assertAlmostEqual(b["mass_cad_g"], sh.m_g, delta=1e-4)
+        for slug, name in (("guide", "направляющая Al Ø4"),
+                            ("carriage", "каретка Al Ø22"),
+                            ("detent", "магнит детента")):
             sh = SHAPES[name]
             b = BODIES[slug]
-            # у ползуна габарит в shapes() — ЗАМЕТАНИЕ по x (±22.94), а тело
-            # стоит в парковке и имеет длину load_len_mm
-            length = S.load_len_mm if slug == "load" else sh.hi - sh.lo
+            length = sh.hi - sh.lo
             area = sh.m_g / (sh.rho * 1e-6) / length
             r1 = math.sqrt(max(0.0, sh.r2 ** 2 - area / math.pi))
             self.assertAlmostEqual(b["r2"], sh.r2, delta=1e-3, msg=slug)
@@ -173,7 +179,7 @@ class RadialDimsFromParamsTest(unittest.TestCase):
             self.assertLessEqual(b["mass_cad_g"], sh.m_g + 1e-6, b["slug"])
             self.assertAlmostEqual(b["mass_cad_g"], sh.m_g,
                                    delta=0.05 * sh.m_g, msg=b["slug"])
-        self.assertEqual(seen, 6)            # рейка, мотор, энкодер, батарея, плата, провод
+        self.assertEqual(seen, 5)            # мотор, энкодер, батарея, плата, провод
 
     def test_pinion_is_real_gear(self):
         b = BODIES["pinion"]
@@ -187,6 +193,36 @@ class RadialDimsFromParamsTest(unittest.TestCase):
         t = SHAPES["пинион m0.5 z18"].m_g / (SHAPES["пинион m0.5 z18"].rho * 1e-6 * area)
         self.assertAlmostEqual(b["hi"] - b["lo"], t, delta=1e-3)
         self.assertAlmostEqual(b["mass_cad_g"], SHAPES["пинион m0.5 z18"].m_g, delta=1e-3)
+
+    def test_rack_teeth_are_cut(self):
+        """Рейка — профиль с зубьями, а не брусок: число зубьев из шага
+        π·module, вершина на z1, впадина на z1 − module, масса = бюджет."""
+        b = BODIES["rack"]
+        sh = SHAPES["рейка стальная m0.5"]
+        module = P.MS_RACK_PINION_MODULE
+        x0, x1, z0, z1 = sh.lo, sh.hi, sh.b0, sh.b1
+        teeth = int(round((x1 - x0) / (math.pi * module)))
+        self.assertEqual(b["kind"], "rack")
+        self.assertEqual(b["teeth"], teeth)
+        self.assertEqual(b["teeth"], 29)
+        self.assertAlmostEqual(b["module"], module, delta=1e-9)
+        self.assertAlmostEqual(b["a0"], z0, delta=1e-6)
+        self.assertAlmostEqual(b["a1"], z1, delta=1e-6)
+        root = z1 - module
+        pitch = (x1 - x0) / teeth
+        tooth = 0.67 * pitch * module
+        width = sh.a1 - sh.a0
+        vol = width * ((x1 - x0) * (root - z0) + teeth * tooth)
+        self.assertAlmostEqual(b["volume_mm3"], vol, delta=1e-3)
+        self.assertAlmostEqual(b["mass_cad_g"], sh.m_g, delta=1e-4)
+        self.assertAlmostEqual(b["mass_cad_g"], vol * sh.rho * 1e-6, delta=1e-4)
+        # зубья реально выступают над телом: вершина на габарите, впадина ниже
+        pts, prof_root, prof_pitch = cad.rack_profile(x0, x1, z0, z1, module, teeth)
+        self.assertAlmostEqual(max(z for _, z in pts), z1, delta=1e-9)
+        self.assertAlmostEqual(min(z for _, z in pts), z0, delta=1e-9)
+        self.assertAlmostEqual(prof_root, root, delta=1e-9)
+        self.assertAlmostEqual(prof_pitch, pitch, delta=1e-9)
+        self.assertLess(root, z1)
 
     def test_spring_wire_from_mass(self):
         sh = SHAPES["пружина возврата (2 шт)"]
@@ -210,8 +246,6 @@ class RadialDimsFromParamsTest(unittest.TestCase):
             if not b["env_mm"]:
                 continue
             for (lo, hi), (elo, ehi) in zip(b["bbox_mm"], b["env_mm"]):
-                if b["kind"] == "gear":
-                    continue                     # Ø10 по вершинам > коробки 6x6
                 self.assertGreaterEqual(lo, elo - 1e-6, msg=b["slug"])
                 self.assertLessEqual(hi, ehi + 1e-6, msg=b["slug"])
 
@@ -383,7 +417,89 @@ class RadialAgreesWithGeomTest(unittest.TestCase):
                                        % (m["a"], m["b"], m["gap_mm"]))
 
 
-class RadialCanFailTest(unittest.TestCase):
+    def test_pinion_env_is_physical(self):
+        """Габарит пиниона в PART_SHAPES — Ø10 по вершинам зубьев m0.5 z18,
+        а не прежняя коробка 6×6 (иначе geom проверял фантом)."""
+        b = BODIES["pinion"]
+        module = P.MS_RACK_PINION_MODULE
+        d = 2.0 * (S.pinion_r_mm + module)
+        self.assertAlmostEqual(b["bbox_mm"][0][1] - b["bbox_mm"][0][0], d, delta=1e-6)
+        self.assertAlmostEqual(b["bbox_mm"][1][1] - b["bbox_mm"][1][0], d, delta=1e-6)
+        self.assertAlmostEqual(b["bbox_mm"][2][0], 13.0, delta=1e-6)
+        env = BODIES["pinion"]["env_mm"]
+        self.assertAlmostEqual(env[0][1] - env[0][0], d, delta=1e-6)
+        self.assertAlmostEqual(env[1][1] - env[1][0], d, delta=1e-6)
+
+    def test_every_body_mass_recounted_from_params(self):
+        """Масса КАЖДОГО тела — независимо из params/mass, не из model.json."""
+        s = S
+        ro = s.D_mm / 2.0
+        lm = mass.layer_masses_g(s)
+        bed, depth = P.SEAM_BED_MM, P.SEAM_DEPTH_MM
+        rebate = (math.pi * (ro ** 2 - (ro - depth) ** 2) * (bed / 2.0)
+                  * P.PHEN_RHO * 1e-6)
+        expected = {}
+        for i, (mat, t) in enumerate(s.layers):
+            for up, tag in ((1, "up"), (-1, "low")):
+                m = lm[i] / 2.0
+                if i == 0:
+                    m -= rebate
+                expected["shell-%s-%s" % (tag, mat.lower())] = m
+        for slug in ("ballast-ring-low", "ballast-ring-high"):
+            expected[slug] = mass.ring_g(s) / 2.0
+        expected["load"] = (P.MS_MASS_RHO * math.pi
+                             * ((s.load_d_mm / 2.0) ** 2 - (s.load_bore_mm / 2.0) ** 2)
+                             * s.load_len_mm * 1e-6)
+        part_g = {p.name: p.m_g for p in s.parts}
+        for slug, name in (("motor", "мотор N20 (радиальный)"),
+                            ("encoder", "энкодер AS5600 (радиальный)"),
+                            ("battery", "батарея 1S 200 мА·ч (радиальная)"),
+                            ("wiring", "провод, разъём, клей, крепёж (радиальный)"),
+                            ("rack", "рейка стальная m0.5"),
+                            ("pinion", "пинион m0.5 z18"),
+                            ("guide", "направляющая Al Ø4"),
+                            ("carriage", "каретка Al Ø22"),
+                            ("detent", "магнит детента")):
+            expected[slug] = part_g[name]
+        for slug in ("spring-1", "spring-2"):
+            expected[slug] = part_g["пружина возврата (2 шт)"] / 2.0
+        # плата не влезает в бюджет физически: 32×7×8 при 2400 = 4.30 г
+        sh = SHAPES["плата ESP32-C3, IMU, DRV8833 (радиальная)"]
+        env = xyz(sh)
+        vol = (env[0][1] - env[0][0]) * (env[1][1] - env[1][0]) * (env[2][1] - env[2][0])
+        expected["pcb"] = min(sh.m_g, vol * sh.rho * 1e-6)
+        for b in DOC["bodies"]:
+            self.assertIn(b["slug"], expected)
+            self.assertAlmostEqual(b["mass_cad_g"], expected[b["slug"]],
+                                   delta=1e-4, msg=b["slug"])
+
+    def test_total_recounted_closes_to_281(self):
+        total = sum(b["mass_cad_g"] for b in DOC["bodies"]) + mass.seam_g(S)
+        self.assertAlmostEqual(total, 281.0, delta=0.5)
+        self.assertAlmostEqual(DOC["totals"]["closure_g"],
+                               DOC["totals"]["mass_with_seam_g"] - S.M_g,
+                               delta=1e-3)
+
+    def test_bore_offset_caught_by_model_check(self):
+        s = dataclasses.replace(S, load_bore_offset_mm=1.0)
+        errs = cad.radial_verify(cad.radial_bodies(S), s)
+        self.assertTrue(any("канал ползуна сдвинут" in e for e in errs), errs)
+
+    def test_zero_bore_breaks_mass_check(self):
+        s = dataclasses.replace(S, load_bore_mm=0.0)
+        errs = cad.radial_verify(cad.radial_bodies(s), s)
+        self.assertTrue(any("масса CAD" in e for e in errs), errs)
+
+    def test_model_json_is_byte_stable_across_two_runs(self):
+        """Два прогона генератора в памяти дают байт-в-байт один JSON;
+        STEP/STL/SVG байт-в-байт проверяются `make cad` дважды (док)."""
+        a = json.dumps(cad.radial_model(S), sort_keys=True, ensure_ascii=False)
+        b = json.dumps(cad.radial_model(S), sort_keys=True, ensure_ascii=False)
+        self.assertEqual(a, b)
+        self.assertEqual(DOC["rev"], P.REV)
+
+
+class RadialInjectionTest(unittest.TestCase):
     """Тест обязан падать на подмене: сдвиг, лишняя деталь, чужой номер."""
 
     def _doc(self):

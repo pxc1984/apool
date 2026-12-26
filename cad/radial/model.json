@@ -204,7 +204,7 @@
      29.7458
     ],
     [
-     -4.6339,
+     -4.7865,
      -0.5
     ]
    ],
@@ -213,9 +213,9 @@
    "env_mm": [],
    "hi": -0.5,
    "kind": "band",
-   "lo": -4.6339,
-   "m_budget_g": 31.9615,
-   "mass_cad_g": 31.9615,
+   "lo": -4.7865,
+   "m_budget_g": 33.064,
+   "mass_cad_g": 33.064,
    "mat": "PB",
    "module": 0.0,
    "name": "кольцо Pb (низ)",
@@ -232,8 +232,8 @@
    "teeth": 0,
    "up": 0,
    "vol": 0.0,
-   "volume_kernel_mm3": 2818.474,
-   "volume_mm3": 2818.474
+   "volume_kernel_mm3": 2915.697,
+   "volume_mm3": 2915.697
   },
   {
    "a0": 0.0,
@@ -252,17 +252,17 @@
     ],
     [
      0.5,
-     4.6339
+     4.7865
     ]
    ],
    "body": "stator",
    "coils": 0,
    "env_mm": [],
-   "hi": 4.6339,
+   "hi": 4.7865,
    "kind": "band",
    "lo": 0.5,
-   "m_budget_g": 31.9615,
-   "mass_cad_g": 31.9615,
+   "m_budget_g": 33.064,
+   "mass_cad_g": 33.064,
    "mat": "PB",
    "module": 0.0,
    "name": "кольцо Pb (верх)",
@@ -279,8 +279,8 @@
    "teeth": 0,
    "up": 0,
    "vol": 0.0,
-   "volume_kernel_mm3": 2818.474,
-   "volume_mm3": 2818.474
+   "volume_kernel_mm3": 2915.697,
+   "volume_mm3": 2915.697
   },
   {
    "a0": 0.0,
@@ -321,12 +321,12 @@
    "hi": 10.89,
    "kind": "tube",
    "lo": -10.89,
-   "m_budget_g": 65.0,
-   "mass_cad_g": 64.9924,
+   "m_budget_g": 62.8439,
+   "mass_cad_g": 62.8439,
    "mat": "STEEL",
    "module": 0.0,
-   "name": "груз-ползун Ø22×21.78",
-   "r1": 0.0,
+   "name": "груз-ползун Ø22×21.78 (канал Ø4.0)",
+   "r1": 2.0,
    "r2": 11.0,
    "r_in": 0.0,
    "r_mean": 0.0,
@@ -339,8 +339,8 @@
    "teeth": 0,
    "up": 0,
    "vol": 0.0,
-   "volume_kernel_mm3": 8279.29,
-   "volume_mm3": 8279.29
+   "volume_kernel_mm3": 8005.595,
+   "volume_mm3": 8005.595
   },
   {
    "a0": 0.0,
@@ -546,12 +546,12 @@
    "coils": 0,
    "env_mm": [
     [
-     -3.0,
-     3.0
+     -5.0,
+     5.0
     ],
     [
-     -3.0,
-     3.0
+     -5.0,
+     5.0
     ],
     [
      13.0,
@@ -703,8 +703,8 @@
    "volume_mm3": 127.389
   },
   {
-   "a0": -22.95,
-   "a1": 22.95,
+   "a0": 11.4,
+   "a1": 13.0,
    "axis": "x",
    "b0": -1.5,
    "b1": 1.5,
@@ -718,8 +718,8 @@
      1.5
     ],
     [
-     11.4599,
-     12.9401
+     11.4,
+     13.0
     ]
    ],
    "body": "car",
@@ -738,14 +738,14 @@
      13.0
     ]
    ],
-   "hi": 12.9401,
-   "kind": "box",
-   "lo": 11.4599,
-   "m_budget_g": 1.6,
-   "mass_cad_g": 1.6,
+   "hi": 22.95,
+   "kind": "rack",
+   "lo": -22.95,
+   "m_budget_g": 1.5512,
+   "mass_cad_g": 1.5512,
    "mat": "STEEL",
-   "module": 0.0,
-   "name": "рейка m0.5 (брусок)",
+   "module": 0.5,
+   "name": "рейка m0.5 z29 (зубья)",
    "r1": 0.0,
    "r2": 0.0,
    "r_in": 0.0,
@@ -756,11 +756,11 @@
    "rho": 7850,
    "slug": "rack",
    "src": "рейка стальная m0.5",
-   "teeth": 0,
+   "teeth": 29,
    "up": 0,
-   "vol": 0.0,
-   "volume_kernel_mm3": 203.822,
-   "volume_mm3": 203.822
+   "vol": 197.5995,
+   "volume_kernel_mm3": 197.338,
+   "volume_mm3": 197.599
   },
   {
    "a0": -6.0,
@@ -1066,19 +1066,9 @@
  "checks": {
   "fits": [
    {
-    "a": "guide",
-    "b": "load",
-    "overlap_mm3": 252.083
-   },
-   {
     "a": "carriage",
     "b": "load",
     "overlap_mm3": 537.778
-   },
-   {
-    "a": "detent",
-    "b": "load",
-    "overlap_mm3": 66.667
    },
    {
     "a": "detent",
@@ -1087,7 +1077,7 @@
    }
   ],
   "interference": [],
-  "kernel_volume_max_dev": 0.1309,
+  "kernel_volume_max_dev": 0.2612,
   "mates": [
    {
     "a": "guide",
@@ -1107,7 +1097,7 @@
    {
     "a": "load",
     "b": "rack",
-    "gap_mm": 0.4599
+    "gap_mm": 0.4
    },
    {
     "a": "carriage",
@@ -1127,12 +1117,12 @@
    {
     "a": "carriage",
     "b": "rack",
-    "gap_mm": 0.4599
+    "gap_mm": 0.4
    },
    {
     "a": "pinion",
     "b": "rack",
-    "gap_mm": 0.0599
+    "gap_mm": 0.0
    },
    {
     "a": "encoder",
@@ -1222,13 +1212,13 @@
  "totals": {
   "bodies": 19,
   "cavity_mm3": 113097.3,
-  "closure_g": -0.291,
-  "interior_sum_mm3": 23318.5,
-  "mass_model_g": 277.878,
-  "mass_with_seam_g": 280.709,
-  "mechanism_g": 30.1,
+  "closure_g": -0.2833,
+  "interior_sum_mm3": 23233.0,
+  "mass_model_g": 277.885,
+  "mass_with_seam_g": 280.717,
+  "mechanism_g": 30.05,
   "seam_g": 2.831,
-  "solid_sum_mm3": 74751.3,
+  "solid_sum_mm3": 74665.8,
   "stl_triangles": 2144
  }
 }

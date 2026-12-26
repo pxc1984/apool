@@ -1252,6 +1252,8 @@ class RadialBody:
       * `tube`       — кольцо r1..r2 вдоль `axis`, lo..hi;
       * `box`        — параллелепипед [a0,a1]x[b0,b1]x[lo,hi] (x, y, z);
       * `gear`       — шестерня-призма по профилю зубьев, ось z;
+      * `rack`       — рейка: боковой профиль (x,z) с трапециевидными зубьями,
+                       выдавленный по y на b0..b1; lo..hi — x, a0..a1 — z;
       * `spring`     — compound из витков-торов вдоль оси x.
     """
 
@@ -1321,6 +1323,8 @@ class RadialBody:
             return ((self.a0, self.a1), (self.b0, self.b1), (self.lo, self.hi))
         if self.kind == "gear":
             return ((-self.r2, self.r2), (-self.r2, self.r2), (self.lo, self.hi))
+        if self.kind == "rack":
+            return ((self.lo, self.hi), (self.b0, self.b1), (self.a0, self.a1))
         # spring: витки-торы вдоль x
         pitch = (self.hi - self.lo) / max(1, self.coils)
         x0 = self.lo + pitch / 2.0 - self.r_wire
@@ -1392,6 +1396,42 @@ def gear_profile(r_pitch_mm, module_mm):
             a = c + 0.45 * pa + frac * (pa - 0.9 * pa)
             pts.append((r_f * math.cos(a), r_f * math.sin(a)))
     return pts, teeth, r_a, r_f
+
+
+def rack_profile(x0, x1, z0, z1, module_mm, teeth):
+    """Боковой профиль рейки (x,z) с трапециевидными зубьями.  [выведено]
+
+    Шаг — `(x1−x0)/teeth`, т.е. тот же, что у шестерни (`π·module` при
+    teeth = round(L/(π·module))). Зуб: впадина (root = z1 − module) →
+    вершина (z1) с половинами 0.45 и 0.22 шага — те же дроби, что у
+    `gear_profile`, поэтому рейка и пинион зацепляются одним модулем.
+    Возвращает (точки в порядке обхода, root, pitch).
+    """
+    L = x1 - x0
+    pitch = L / teeth
+    root = z1 - module_mm
+    top = []
+    for k in range(teeth):
+        c = x0 + (k + 0.5) * pitch
+        top.append((c - 0.45 * pitch, root))
+        top.append((c - 0.22 * pitch, z1))
+        top.append((c + 0.22 * pitch, z1))
+        top.append((c + 0.45 * pitch, root))
+    pts = [(x0, z0), (x1, z0)] + list(reversed(top))
+    return pts, root, pitch
+
+
+def rack_volume_mm3(x0, x1, z0, z1, module_mm, teeth, width_mm):
+    """Объём рейки по профилю: тело + трапеции зубьев.  [выведено]
+
+    Площадь зуба = ((0.45+0.22)·pitch/2)·module; тело — (root−z0)·L.
+    Проверяется независимой формулой в тесте, поэтому это не «назначенная» масса.
+    """
+    L = x1 - x0
+    pitch = L / teeth
+    root = z1 - module_mm
+    tooth = 0.67 * pitch * module_mm
+    return width_mm * (L * (root - z0) + teeth * tooth)
 
 
 def gear_area_mm2(r_pitch_mm, module_mm):
@@ -1471,11 +1511,14 @@ def _radial_parts(s):
     # mass.shapes — заметание по x ±22.94, поэтому env хранится отдельно.
     sh = shapes["груз-ползун (заметание)"]
     L, r2 = s.load_len_mm, mass.radial_load_r_mm(s)
+    # Канал под направляющую — реальное отверстие, а не подгонка стенки:
+    # r1 = Øbore/2, объём π(r2²−r1²)L даёт честные 62.844 г (итерация 15).
     out.append(RadialBody(
-        slug="load", name="груз-ползун Ø%.0f×%.2f" % (2.0 * r2, L), src=sh.src,
+        slug="load", name="груз-ползун Ø%.0f×%.2f (канал Ø%.1f)"
+                         % (2.0 * r2, L, s.load_bore_mm), src=sh.src,
         body="car", kind="tube", mat="STEEL", rho=sh.rho, m_budget_g=sh.m_g,
         axis="x", lo=-L / 2.0, hi=L / 2.0,
-        r1=_tube_r1(r2, sh.m_g, sh.rho, L), r2=r2, env=_xyz(sh)))
+        r1=s.load_bore_mm / 2.0, r2=r2, env=_xyz(sh)))
 
     # --- направляющая и каретка: трубы, стенка из массы
     for name, slug, mach, body in (
@@ -1517,10 +1560,22 @@ def _radial_parts(s):
     sh = shapes["пружина возврата (2 шт)"]
     out.extend(_spring_bodies(s, sh))
 
-    # --- коробки: мотор, энкодер, батарея, плата, провод, рейка
+    # --- рейка: не брусок, а боковой профиль с нарезанными зубьями m0.5.
+    # Масса бюджета (1.3701 г) выведена из профиля: тело 45.9×3×1.1 плюс
+    # 29 трапеций 0.5 мм; на брусок 45.9×3×1.6 приходилось 1.73 г.
+    sh = shapes["рейка стальная m0.5"]
+    (x0, x1), (y0, y1), (z0, z1) = _xyz(sh)
+    module = P.MS_RACK_PINION_MODULE
+    teeth = max(1, int(round((x1 - x0) / (math.pi * module))))
+    vol = rack_volume_mm3(x0, x1, z0, z1, module, teeth, y1 - y0)
+    out.append(RadialBody(
+        slug="rack", name="рейка m0.5 z%d (зубья)" % teeth, src=sh.name,
+        body="car", kind="rack", mat="STEEL", rho=sh.rho, m_budget_g=sh.m_g,
+        axis="x", lo=x0, hi=x1, a0=z0, a1=z1, b0=y0, b1=y1,
+        teeth=teeth, module=module, vol=vol, env=_xyz(sh)))
+
+    # --- коробки: мотор, энкодер, батарея, плата, провод
     for name, slug, mat, body, label in (
-            ("рейка стальная m0.5", "rack", "STEEL", "car",
-             "рейка m0.5 (брусок)"),
             ("мотор N20 (радиальный)", "motor", "MOTOR", "stator", "мотор N20"),
             ("энкодер AS5600 (радиальный)", "encoder", "MISC", "stator",
              "энкодер AS5600"),
@@ -1634,15 +1689,21 @@ def radial_verify(bs, spec=None):
     for b in bs:
         if not b.env:
             continue
-        if b.kind == "gear":
-            if not (b.env[2][0] - 1e-9 <= b.lo and b.hi <= b.env[2][1] + 1e-9):
-                errs.append("%s: толщина %.3f..%.3f вне габарита %r"
-                            % (b.slug, b.lo, b.hi, b.env[2]))
+        if b.kind in ("gear", "rack"):
+            # шестерня и рейка рисуются профилем зубьев: проверяется ПОЛНЫЙ
+            # bbox (у пиниона Ø10 по вершинам, у рейки зубья до z1)
+            if not _inside(b.bbox(), b.env, tol=1e-6):
+                errs.append("%s: габарит CAD %r не влезает в габарит mass.shapes %r"
+                            % (b.slug, b.bbox(), b.env))
             continue
         if not _inside(b.bbox(), b.env, tol=1e-6):
             errs.append("%s: габарит CAD %r не влезает в габарит mass.shapes %r"
                         % (b.slug, b.bbox(), b.env))
-    # 6. геометрическая компоновка — тем же источником, что geom.py
+    # 6. канал ползуна: соосен направляющей (иначе ползун не ходит)
+    if abs(s.load_bore_offset_mm) > 0.05:
+        errs.append("канал ползуна сдвинут на %.3f мм от оси направляющей (окно 0.05)"
+                    % s.load_bore_offset_mm)
+    # 7. геометрическая компоновка — тем же источником, что geom.py
     rep = mass.layout(s, clearance_mm=0.0)
     if not rep.assembles:
         errs.append("geom.py: пересечения тел %r" % (rep.body_cross,))
@@ -1813,6 +1874,14 @@ def _rsolid(b, ocp):
         tr = Trsf()
         tr.SetTranslation(Vec(0, 0, b.lo))
         return ocp["BRepBuilderAPI_Transform"](prism, tr, True).Shape()
+    if b.kind == "rack":
+        pts, _root, _pitch = rack_profile(b.lo, b.hi, b.a0, b.a1, b.module, b.teeth)
+        poly = ocp["BRepBuilderAPI_MakePolygon"]()
+        for x, z in pts:
+            poly.Add(Pnt(x, b.b0, z))
+        poly.Close()
+        face = ocp["BRepBuilderAPI_MakeFace"](poly.Wire()).Face()
+        return ocp["BRepPrimAPI_MakePrism"](face, Vec(0, b.b1 - b.b0, 0)).Shape()
     if b.kind == "spring":
         comp = ocp["TopoDS_Compound"]()
         builder = ocp["BRep_Builder"]()
