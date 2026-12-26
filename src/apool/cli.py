@@ -28,19 +28,19 @@ def report():
 
     add("АРТИКУЛЫ (R и M — входы модели, итерация 05)")
     add(f"  {'артикул':24} {'Ø, мм':>6} {'M, г':>6} {'осей':>5} {'a на ось':>9} "
-        f"{'a сумма':>8} {'I/mr²':>7} {'e, мм':>7} {'v_min':>7}")
+        f"{'a сумма':>8} {'I/mr²':>7} {'e без груза':>11} {'v_min без груза':>15}")
     for s in (P.POOL57, P.PYR68):
         r = mass.article_row(s)
         add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
             f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
-            f"{r['e_mm']:>7.3f} {r['v_min']:>7.3f}")
+            f"{r['e_mm']:>11.3f} {r['v_min']:>15.3f}")
     add("  основной артикул — pyr68 (Ø68, 281 г, ОДНА ось); pool57 — второй.")
     add("  отозванные (числа воспроизводимы, в сборку не идут):")
     for s in P.WITHDRAWN:
         r = mass.article_row(s)
         add(f"  {s.key:24} {r['D']:>6.2f} {r['M']:>6.0f} {r['axes']:>5} "
             f"{r['accel_axis']:>9.3f} {r['accel_sum']:>8.3f} {r['c']:>7.3f} "
-            f"{r['e_mm']:>7.3f} {r['v_min']:>7.3f}")
+            f"{r['e_mm']:>11.3f} {r['v_min']:>15.3f}")
     add("")
 
     act = P.ACTIVE
@@ -120,12 +120,10 @@ def report():
     add(f"  правок на заряд (только мотор) {mass.corrections_per_charge(act):.0f}; "
         f"light sleep {mass.light_sleep_hours(act):.0f} ч")
     add("")
-    add("  e С ГРУЗОМ (ревью it5, находка 2): e деталей — не e сборки")
-    add(f"  {'состояние выноса':<20} {'e, мм':>7} {'v_min, м/с':>11}  что это значит")
-    for (lab, e_mm, v_min), note in zip(mass.com_offset_states(act), (
-            "груз втянут: остаток деталей", "плечо d/2", "рабочий вынос d",
-            "мотор не держит и не отпускает: снять вынос нельзя")):
-        add(f"  {lab:<20} {e_mm:>7.3f} {v_min:>11.3f}  {note}")
+    add("  e С ГРУЗОМ: достижимые состояния по степени свободы груза")
+    add(f"  {'состояние':<38} {'e, мм':>7} {'v_min, м/с':>11}")
+    for lab, e_mm, v_min in mass.com_offset_states(act):
+        add(f"  {lab:<38} {e_mm:>7.3f} {v_min:>11.3f}")
     add(f"  ниже v_min шар не держит линию; выше — катится и вынос оплачивается "
         f"на каждом обороте (ценой {mass.barrier_j(act)*1000:.2f} мДж)")
     add("")
@@ -288,8 +286,13 @@ def report():
     add(f"  Кривизна на 1 м/с: радиус {mass.curvature_m(P.ACTIVE, v=1.0):.2f} м, смещение "
         f"{mass.correction_mm_per_m(P.ACTIVE, 1.0):.0f} мм на метр пути; на 0.3 м/с — "
         f"{mass.curvature_m(P.ACTIVE, v=0.3):.2f} м.")
-    add(f"  Ниже v_min = {mass.v_min_mps(P.ACTIVE):.3f} м/с шар может встать тяжёлой "
-        f"стороной: e = {mass.com_offset_mm(P.ACTIVE):.3f} мм из |U|/M.")
+    add(f"  |U| деталей без груза = {mass.unbalance_gmm(act):.1f} г·мм -> "
+        f"e без груза = {mass.com_offset_mm(act):.3f} мм; "
+        f"v_min без груза = {mass.v_min_mps(act):.3f} м/с")
+    add(f"  с фиксированным грузом на плече {mass.max_offset_mm(act):.2f} мм: "
+        f"e = {mass.com_offset_states(act)[0][1]:.3f} мм, "
+        f"v_min = {mass.com_offset_states(act)[0][2]:.3f} м/с")
+
     add(f"  Батарея: {mass.standby_hours(P.ACTIVE):.1f} ч ожидания или "
         f"{mass.play_hours(P.ACTIVE, 1.0):.2f} ч игры с правкой раз в секунду; "
         f"{mass.corrections_per_charge(P.ACTIVE):.0f} правок по мотору.")

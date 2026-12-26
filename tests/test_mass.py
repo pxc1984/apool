@@ -156,6 +156,23 @@ class ShellAndLoadGeometryTest(unittest.TestCase):
 
 
 class Balance3DTest(unittest.TestCase):
+    def test_offset_states_follow_load_motion(self):
+        """Кольцо/диск фиксированного плеча не получает мнимую парковку в центр."""
+        fixed = mass.com_offset_states(P.PYR68)
+        self.assertEqual([row[0] for row in fixed],
+                         ["фиксированное плечо", "застрял на фиксированном плече"])
+        self.assertAlmostEqual(fixed[0][1], 2.787, places=2)
+        self.assertAlmostEqual(fixed[1][1], fixed[0][1], places=9)
+
+        radial = P.PYR68.__class__(**{
+            **P.PYR68.__dict__, "load_motion": "radial"})
+        states = mass.com_offset_states(radial)
+        self.assertEqual([row[0] for row in states], [
+            "груз втянут к центру", "половина радиального хода",
+            "полный радиальный ход", "застрял на полном ходе"])
+        self.assertAlmostEqual(states[0][1], mass.com_offset_mm(radial), places=9)
+        self.assertAlmostEqual(states[2][1], 2.787, places=2)
+
     def test_e_is_not_a_constant(self):
         """Главный блокер it4: e = |U|/M, а не допуск/M. Два артикула — разный e."""
         self.assertNotAlmostEqual(mass.com_offset_mm(P.POOL57),
