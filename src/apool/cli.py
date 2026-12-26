@@ -43,8 +43,8 @@ def report():
         f"{control.contact_velocity_axis('z')*1000:.2f} мм/с на 1 рад/с -> тяги нет")
     add(f"  ось Y (поперёк кату): |v пятна| = {control.contact_velocity_axis('y')*1000:.1f} мм/с на 1 рад/с")
     add(f"  замкнутый цикл «раскрутка -> сброс»: Δv = {control.cycle_net_delta_v()*1000:.1f} мм/с")
-    add(f"  связь Δv с изменением момента маховика: Δv = ΔL·r/(I+m·r²) = "
-        f"ΔL/{control.effective_arm():.4f}")
+    add(f"  скорость удержания от момента маховика: v = ±L·r/(I+m·r²) = "
+        f"±L/{control.effective_arm():.4f} (L = I_м·ω)")
     add(f"  КПД спина в кат I/(I+m·r²) = {control.spin_to_roll():.4f} "
         f"(2/7 = {2/7:.4f} только для сплошного шара)")
     add(f"  режим удержания на {P.OMEGA_CLEAN_RPM} об/мин (поперёк кату): v = "
