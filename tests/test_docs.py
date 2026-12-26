@@ -10,7 +10,7 @@ import os
 import re
 import unittest
 
-from apool import ball, control, drive, mass, params as P, v0
+from apool import ball, control, drive, lean, mass, params as P, v0
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,37 +46,42 @@ class DocsNumbersTest(unittest.TestCase):
         design = read("docs/design.md")
         checks = {
             readme: [
-                f"{mass.max_offset_mm():.1f} мм",                       # 10.0
-                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 3.94
-                f"{mass.accel_mps2():.2f} м/с²",                        # 0.57
-                f"{mass.inertia_ratio('iso'):.3f}",                     # 0.418
-                f"{mass.curvature_m():.2f} м",                          # 1.75
-                f"{mass.correction_mm_per_m(1.0):.0f} мм",              # 286
-                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 10 769
-                f"{mass.v_min_mps():.3f} м/с",                          # 0.013
-                f"{mass.com_offset_mm():.3f} мм",                       # 0.006
-                f"{mass.standby_hours():.1f} ч",                        # 2.5
-                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.33
+                f"{mass.max_offset_mm():.1f} мм",                       # 12.0
+                f"{mass.torque_nm()*1000:.2f} мН·м",                    # 4.85
+                f"{mass.accel_axis_mps2():.2f} м/с²",                   # 0.36
+                f"{mass.accel_mps2():.2f} м/с²",                        # 0.51
+                f"{mass.inertia_ratio(axis='iso'):.3f}",                     # 0.400
+                f"{mass.curvature_m(v=1.0):.2f} м",                     # 1.95
+                f"{mass.correction_mm_per_m(v=1.0):.0f} мм",              # 256
+                f"{mass.corrections_per_charge():,.0f}".replace(",", " "),  # 13 828
+                f"{mass.v_min_mps():.3f} м/с",                          # 0.033
+                f"{mass.com_offset_mm():.3f} мм",                       # 0.038
+                f"{mass.standby_hours():.1f} ч",                        # 4.9
+                f"{mass.hold_limit_mps():.2f} м/с",                     # 1.49
                 f"{mass.motor_rpm(P.MS_BATT_V):.0f}",                   # 561
-                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 124
-                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 27.5
-                f"{mass.load_mass_g()*mass.max_offset_mm()/P.BALL_M:.2f} мм",  # 2.36
-                "$51",
+                f"{mass.energy_per_correction_j()*1000:.0f} мДж",       # 193
+                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 25.1
+                f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 1.76
+                "$70",
+                f"{lean.PYR_B_REQ_MM:.1f} мм",                          # 40.8
+                f"{lean.PYR_SPEED_LIMIT_MPS:.3f} м/с",                  # 2.199
             ],
             design: [
                 f"{mass.energy_per_correction_j()*1000:.0f} мДж",
-                f"{mass.unbalance_gmm():.1f} г·мм",                     # 5.5
+                f"{mass.unbalance_gmm():.1f} г·мм",                     # 80.7
                 f"{mass.slip_ceiling():.2f} м/с²",                      # 1.96
-                f"{mass.flip_kinematics()[0]*1000:.0f} мс",             # 91
-                f"{mass.motor_stall_current_a():.2f} А",                # 0.78
+                f"{mass.flip_kinematics(v_bus=P.MS_BATT_V, angle_deg=180.0)[0]*1000:.0f} мс",  # 116
+                f"{mass.motor_stall_current_a(P.MS_BATT_V):.2f} А",     # 0.48
                 f"{mass.motor_r_ohm():.2f} Ом",                         # 7.65
-                f"{mass.trim_mass_g():.2f}",                            # 0.23
-                f"{mass.closure_error():+.2f}".replace("-", "−"),       # +0.02
-                f"{mass.load_envelope_mm():.2f}",                       # 21.87
-                "перпендикулярна оси",                                  # геометрия диска
+                f"{mass.trim_g():.2f}",                                 # 3.10
+                f"{mass.load_envelope_mm():.2f}",                       # 25.96
+                "перпендикулярн",                                       # две оси
                 "180°",
-                f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 27.5
-                f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.79
+                f"{mass.pendulum_omega_rad_s():.1f} рад/с",
+                f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.85
+                f"e = {mass.com_offset_mm():.3f} мм",                   # e = 0.038 мм
+                f"{lean.PYR_B_REQ_MM:.1f} мм",
+                f"{lean.PYR_TOL_MM[0]:.2f}, {lean.PYR_TOL_MM[1]:.2f}",  # 39.40, 42.17
             ],
         }
         for doc, values in checks.items():
@@ -102,21 +107,24 @@ class DocsNumbersTest(unittest.TestCase):
 
     def test_cost_bom_sums_to_its_total(self):
         doc = read("docs/cost.md")
-        # только блок BOM: до следующего заголовок второго уровня (там уже труд и история)
-        block = doc.split("## BOM на один шар")[1].split("\n## ")[0]
-        amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
-        # в блоке итог тоже с $, поэтому сумма строк = итог - он же
-        total = max(amounts)
-        self.assertEqual(sum(amounts) - total, total)
-        self.assertIn(f"**${total}**", block)
+        for head, total in (("## BOM Ø68 (основной, пирамида, две оси)", 70),
+                            ("## BOM Ø57.15 (второй, пул, одна ось)", 51)):
+            block = doc.split(head)[1].split("\n## ")[0]
+            amounts = [int(x) for x in re.findall(r"\$(\d+)(?![\d–-])", block)]
+            # в блоке итог тоже с $, поэтому сумма строк = 2 × итог
+            self.assertEqual(sum(amounts) - total, total, f"{head}: {amounts}")
+            self.assertIn(f"**${total}**", block)
 
     def test_n_ball_totals_are_consistent(self):
         doc = read("docs/cost.md")
-        one = int(re.search(r"1 шар, вариант 4\.1 \| \$(\d+)", doc).group(1))
-        two = int(re.search(r"2 шара, вариант 4\.1 \| \$(\d+)", doc).group(1))
-        three = int(re.search(r"3 шара, вариант 4\.1 \| \$(\d+)", doc).group(1))
+        for name in ("1 шар, Ø68", "2 шара, Ø68"):
+            pass
+        def get(row):
+            return int(re.search(re.escape(row) + r" \| \$(\d+) \| \$(\d+)", doc).group(2))
+        one, two = get("1 шар, Ø68"), get("2 шара, Ø68")
         self.assertEqual(two, 2 * one)
-        self.assertEqual(three, 3 * one)
+        one57, two57 = get("1 шар, Ø57.15"), get("2 шара, Ø57.15")
+        self.assertEqual(two57, 2 * one57)
 
     def test_stale_numbers_do_not_come_back(self):
         """Старое число допустимо только там, где текст прямо говорит, что оно было ошибкой."""
