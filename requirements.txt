@@ -1,0 +1,3 @@
+# Прямые зависимости сборки. Расчёты — чистый stdlib, поэтому их можно гонять
+# вообще без установки: python3 -m apool.cli report при PYTHONPATH=src.
+cairosvg==2.9.1
