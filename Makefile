@@ -26,6 +26,8 @@ CHR_SVG := fig/apool-charts.svg
 CHR_PDF := fig/apool-charts.pdf
 V0_SVG  := fig/apool-v0.svg
 V0_PDF  := fig/apool-v0.pdf
+MASS_SVG := fig/apool-mass.svg
+MASS_PDF := fig/apool-mass.pdf
 REPORT  := build/report.txt
 
 MODULES := $(wildcard $(SRC)/apool/*.py)
@@ -51,24 +53,25 @@ $(REPORT): $(MODULES) | $(VENV)/bin/python
 	$(PY) -m apool.cli report | tee $@
 
 # --- чертёж и PDF --------------------------------------------------------------
-fig: $(FIG_SVG) $(CHR_SVG) $(V0_SVG)
+fig: $(FIG_SVG) $(CHR_SVG) $(V0_SVG) $(MASS_SVG)
 
 $(FIG_SVG): $(MODULES) | $(VENV)/bin/python
 	@mkdir -p fig
 	$(PY) -m apool.cli figure $@
 
-$(CHR_SVG) $(V0_SVG): $(MODULES) | $(VENV)/bin/python
+$(CHR_SVG) $(V0_SVG) $(MASS_SVG): $(MODULES) | $(VENV)/bin/python
 	@mkdir -p fig
 	$(PY) -m apool.cli charts $(CHR_SVG)
 
-pdf: $(FIG_PDF) $(CHR_PDF) $(V0_PDF)
+pdf: $(FIG_PDF) $(CHR_PDF) $(V0_PDF) $(MASS_PDF)
 
 $(FIG_PDF): $(FIG_SVG) | $(VENV)/bin/python
 	$(PY) -m apool.cli pdf $(FIG_SVG) $@
 
-$(CHR_PDF) $(V0_PDF): $(CHR_SVG) $(V0_SVG) | $(VENV)/bin/python
+$(CHR_PDF) $(V0_PDF) $(MASS_PDF): $(CHR_SVG) $(V0_SVG) $(MASS_SVG) | $(VENV)/bin/python
 	$(PY) -m apool.cli pdf $(CHR_SVG) $(CHR_PDF)
 	$(PY) -m apool.cli pdf $(V0_SVG) $(V0_PDF)
+	$(PY) -m apool.cli pdf $(MASS_SVG) $(MASS_PDF)
 
 # --- тесты ---------------------------------------------------------------------
 test: | $(VENV)/bin/python
@@ -78,7 +81,7 @@ test: | $(VENV)/bin/python
 # Пересобираем всё принудительно и смотрим, изменились ли закоммиченные артефакты.
 verify:
 	$(MAKE) --no-print-directory -B fig pdf
-	@if git diff --quiet -- $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF); then \
+	@if git diff --quiet -- $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF); then \
 		echo "verify: артефакты совпадают с исходниками"; \
 	else \
 		echo "verify: артефакты разъехались с исходниками (см. git diff)"; exit 1; \
@@ -100,7 +103,7 @@ clean:
 	find $(SRC) tests -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 
 distclean: clean
-	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF)
+	rm -rf $(VENV) $(FIG_SVG) $(FIG_PDF) $(CHR_SVG) $(CHR_PDF) $(V0_SVG) $(V0_PDF) $(MASS_SVG) $(MASS_PDF)
 
 help:
 	@grep -E '^#   make' -A0 Makefile | sed 's/^#   //'

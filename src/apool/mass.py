@@ -34,6 +34,7 @@
 Все числа с метками [дано]/[выведено] — в docs/design.md §11 и docs/chain.md.
 """
 
+import functools
 import math
 
 from . import params as P
@@ -78,6 +79,7 @@ def _offset_for_radius(r_mm, ms_g):
     return math.sqrt(max(0.0, rin * rin - r_mm * r_mm)) - h / 2.0
 
 
+@functools.lru_cache(maxsize=32)
 def moving_geometry(ms_g=None):
     """(r, h, d_max), мм: оптимальный цилиндр груза и его максимальный вынос.
 

@@ -250,13 +250,16 @@ def main(argv):
         print(f"SVG: {path}")
         return 0
     if cmd == "charts":
-        from . import sheet2, sheet3
+        from . import sheet2, sheet3, sheet4
         path = rest[0] if rest else "fig/apool-charts.svg"
         v0_path = path.replace("charts", "v0") if "charts" in path else "fig/apool-v0.svg"
+        mass_path = path.replace("charts", "mass") if "charts" in path else "fig/apool-mass.svg"
         sheet2.write(path)
         sheet3.write(v0_path)
+        sheet4.write(mass_path)
         print(f"SVG: {path}")
         print(f"SVG: {v0_path}")
+        print(f"SVG: {mass_path}")
         return 0
     if cmd == "pdf":
         src, dst = rest[0], rest[1]

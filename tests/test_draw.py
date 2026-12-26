@@ -73,5 +73,40 @@ class ChartsTest(unittest.TestCase):
         self.assertNotIn("var(--", self.svg)
 
 
+class MassChartsTest(unittest.TestCase):
+    """Лист варианта 4: те же требования к плотности кривых и детерминизму."""
+
+    @classmethod
+    def setUpClass(cls):
+        from apool import sheet4
+        cls.svg = sheet4.sheet()
+
+    def test_a4_landscape(self):
+        self.assertIn('width="297.0mm"', self.svg)
+        self.assertIn('viewBox="0 0 297.0 210.0"', self.svg)
+
+    def test_four_plots(self):
+        for n in ("1. РАЗГОН ОТ ВЫНОСА", "2. ПОПРАВКА ПОЛНЫМ ХОДОМ",
+                  "3. ВРЕМЯ ХОДА", "4. ФАЗА ОСИ"):
+            self.assertIn(n, self.svg)
+
+    def test_curves_are_dense(self):
+        import re
+        for d in re.findall(r'<path d="(M [^"]+)"', self.svg):
+            self.assertGreater(d.count("L"), 50)
+
+    def test_geometry_claim_is_visible(self):
+        from apool import mass
+        self.assertIn(f"{mass.max_offset_mm():.1f} мм", self.svg)
+        self.assertIn("25 мм НЕ ВЛЕЗАЮТ", self.svg)
+
+    def test_deterministic(self):
+        from apool import sheet4
+        self.assertEqual(sheet4.sheet(), sheet4.sheet())
+
+    def test_no_css_variables(self):
+        self.assertNotIn("var(--", self.svg)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
