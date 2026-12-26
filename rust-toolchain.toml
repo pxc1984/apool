@@ -1,0 +1,6 @@
+# Тулчейн фиксирован: модель sim/ считает физику, и «собралось на stable» не значит
+# «собралось на том же stable». Версия — та, на которой снят коммитнутый results.md.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

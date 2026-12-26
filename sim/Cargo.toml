@@ -6,6 +6,6 @@ edition = "2021"
 [dependencies]
 rapier3d = "0.36.1"
 
-[profile.release]
-opt-level = 2
-debug = false
+# Профиль сборки (opt-level, debug) — в корневом Cargo.toml workspace:
+# в манифесте member-крейта cargo его игнорирует с предупреждением.
+
