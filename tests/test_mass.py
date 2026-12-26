@@ -487,6 +487,31 @@ class CorrectionGeometryTest(unittest.TestCase):
                 self.assertLessEqual(tol[0], win[0])
                 self.assertLessEqual(win[1], tol[1])
 
+    def test_balance_sensitivity_and_v_min_range(self):
+        """e = 0.030 мм — номинал идеальной посадки; ошибки дают диапазон.
+
+        Груз 65 г на 0.1 мм от номинала добавляет 0.0231 мм, кольцо 63.8 г —
+        0.0227 мм; вместе e = 0.076 мм. v_min растёт как sqrt(e), поэтому
+        0.029 → 0.045 м/с, а не 0.075 (линейное масштабирование завышает в
+        sqrt(2.5) раза — ревью it7, находка 7).
+        """
+        s = P.PYR68
+        self.assertAlmostEqual(mass.balance_sensitivity_mm("load", 0.1, s),
+                               65.0 * 0.1 / 281.0, places=12)
+        self.assertAlmostEqual(mass.balance_sensitivity_mm("ring", 0.1, s),
+                               63.823 * 0.1 / 281.0, places=12)
+        e0, e1 = mass.com_offset_range_mm(s, 0.1)
+        self.assertAlmostEqual(e0, mass.com_offset_mm(s), places=12)
+        self.assertAlmostEqual(e1, 0.0760, places=3)
+        v0, v1 = mass.v_min_range_mps(s, 0.1)
+        self.assertAlmostEqual(v0, mass.v_min_for_e_mm(e0), places=12)
+        self.assertAlmostEqual(v1, 0.0453, places=3)
+        # v_min ∝ sqrt(e): проверка формы, а не только числа
+        self.assertAlmostEqual(v1 / v0, math.sqrt(e1 / e0), places=12)
+        self.assertLess(v1, 0.075)
+        # красная линия e = 0.2 мм
+        self.assertAlmostEqual(mass.v_min_for_e_mm(0.2), 0.0735, places=3)
+
     def test_far_offset_comes_from_the_mouth_formula(self):
         """b_треб выводится из полосы |3x−4y| ≤ 12a/L при e = 0, а не «6R/5».
 
