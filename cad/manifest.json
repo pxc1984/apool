@@ -2,36 +2,40 @@
  "date": "2026-12-26",
  "files": {
   "apool-pyr68-section.png": {
-   "bytes": 162620,
-   "sha256": "477bc01684c56b9964ec4e836c32a6386ae8eabee6476f35d636429af54a4593"
+   "bytes": 167218,
+   "sha256": "d34d5c47a296f79f9667f7c7e76c31850b52a6b2eb5c064dc18d10c0656bb807"
   },
   "apool-pyr68-section.svg": {
-   "bytes": 262800,
-   "sha256": "d7f006405566ced2a50d4eb705aa0ec20428baf71b2f92de079ea520f636da85"
+   "bytes": 278818,
+   "sha256": "bba8f47151bf5532e240617c0bbcbea6f99be0ff180759a68b4f85418dee4c64"
   },
   "apool-pyr68.png": {
-   "bytes": 323564,
-   "sha256": "16ce5799a3cf6d647377cfa4c1b7377574e562a6bd595dcbe7142948c1b73408"
+   "bytes": 339300,
+   "sha256": "f0c5b69aa7f3f535929ae5318722d92a04732360fd0e7b12f79bada25f03e650"
   },
   "apool-pyr68.step": {
-   "bytes": 136189,
-   "sha256": "29190a5c3fa2441e35b1775c12ce6bbee0030d924bf5be8a96901bba0fbb22ec"
+   "bytes": 146561,
+   "sha256": "545c7e4500b104bbb04938b0833a959577c3ffe05886152a9ffd05d78ef03e51"
   },
   "apool-pyr68.stl": {
    "bytes": 95584,
    "sha256": "bff4ab65984a0f5404a327091fb54a1f8f7930d88eedc5f97ff38420e721ebf7"
   },
   "apool-pyr68.svg": {
-   "bytes": 479386,
-   "sha256": "952ae9072b69016e99a3c1011e81c293498dd07ea6a3634271892b511b1372b1"
+   "bytes": 508350,
+   "sha256": "7427c5a0af3fad2f0791e4f193c4df5a1b50d439e35c5f57d20a1cf146c1f347"
   },
   "model.json": {
-   "bytes": 6357,
-   "sha256": "b3f34e39c5e600b1cce9de53e405a663fc8b9c260a6f3f388a115a8c08351133"
+   "bytes": 6894,
+   "sha256": "104a3c6a518927979c99223579137e65315a40b258174b8f924bf85473b08e7d"
   },
-  "step/ballast-ring.step": {
-   "bytes": 9541,
-   "sha256": "37fa429d697ecfc8fce39ab051d879af6b3037730c8d5407df4b00db68bc9822"
+  "step/ballast-ring-high.step": {
+   "bytes": 9659,
+   "sha256": "ff0e6e52abb53846d09532901a2b9e83121bc1d25264d0a9abfc960f25bdd8b4"
+  },
+  "step/ballast-ring-low.step": {
+   "bytes": 9689,
+   "sha256": "b30dd52f241879e0a6b11288541358c7a9ee402b4cd50122f730b43c35875bac"
   },
   "step/battery.step": {
    "bytes": 15555,

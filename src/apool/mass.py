@@ -204,16 +204,108 @@ def ring_g(spec=None):
     return _spec(spec).ring_g
 
 
-def ring_r_mm(spec=None):
-    """Радиус кольца балласта и подгоночных шайб, мм.  [выведено] из геометрии.
+# Зазор кольца к стенке полости и к грузу — норма модели, та же, что
+# `layout(clearance_mm=0.25)` и `geom.check_layout`.  [дано]
+RING_CLEARANCE_MM = 0.25
+# Постель шва по экватору: полная высота полосы, которую занимает стык
+# полусфер.  [дано] конструктивно; шов в бюджете (2.83 г) есть, а в геометрии
+# его не было — поэтому кольцо стояло ровно на плоскости шва.
+SEAM_BED_MM = 1.0
 
-    Кольцо живёт в СВОБОДНОМ экваториальном кольце между наружным радиусом
-    груза и стенкой полости: (r2_груза + R_in)/2. Итерация 05 ставила его на
-    0.86·R_in = 25.8 — ровно на кромку грузового аннуля, т.е. внутри
-    заметаемого объёма груза (ревью it5, находка 3); у пула то же самое.
+
+def ring_inner_r_mm(spec=None):
+    """Внутренний радиус кольца: r2 груза + зазор, мм.  [выведено]
+
+    Груз заметает полный аннуль r1..r2 при любом угле диска, поэтому кольцо
+    (тело `stator`) не может подойти к r2 ближе зазора.
+    """
+    return load_r2_mm(spec) + RING_CLEARANCE_MM
+
+
+def ring_outer_r_mm(spec=None):
+    """Наружный радиус кольца НА ЭКВАТОРЕ: R_in − зазор, мм.  [выведено]"""
+    return inner_r_mm(spec) - RING_CLEARANCE_MM
+
+
+def ring_r_mm(spec=None):
+    """Середина пояса кольца (плечо для I/(m·r²)), мм.  [выведено]
+
+    Кольцо живёт в СВОБОДНОМ экваториальном поясе между наружным радиусом
+    груза и стенкой полости. Итерация 05 ставила его на 0.86·R_in = 25.8 —
+    ровно на кромку грузового аннуля, т.е. внутри заметаемого объёма груза
+    (ревью it5, находка 3).
+    """
+    return 0.5 * (ring_inner_r_mm(spec) + ring_outer_r_mm(spec))
+
+
+def ring_band_volume_mm3(spec=None, half_h_mm=None):
+    """Объём сферического пояса кольца, мм³.  [выведено]
+
+    Кольцо залито в сферическую полость: наружная поверхность — сфера радиуса
+    `ring_outer_r_mm`, внутренняя — цилиндр `ring_inner_r_mm`. Прямой цилиндр
+    той же массы упирался бы в стенку углом: у прямоугольного аннуля
+    r 26.35..29.45 при полувысоте 5.18 угол даёт 29.902 при R_in = 30.00, то
+    есть зазор 0.098 мм — меньше суммы допусков полости и кольца. Сферический
+    пояс держит зазор 0.25 мм ПО ВСЕЙ поверхности по построению.
+
+    Шов занимает |z| < SEAM_BED/2, поэтому пояс считается от s = SEAM_BED/2:
+
+        V = 2π·[(R² − r²)·(h − s) − (h³ − s³)/3],  h ≥ s
     """
     s = _spec(spec)
-    return 0.5 * (load_r2_mm(s) + inner_r_mm(s))
+    r_in = ring_inner_r_mm(s)
+    R = ring_outer_r_mm(s)
+    h = ring_half_height_mm(s) if half_h_mm is None else half_h_mm
+    bed = SEAM_BED_MM / 2.0
+    h_lim = math.sqrt(max(0.0, R * R - r_in * r_in))
+    h = min(h, h_lim)
+    if h <= bed:
+        return 0.0
+    return 2.0 * math.pi * ((R * R - r_in * r_in) * (h - bed)
+                            - (h ** 3 - bed ** 3) / 3.0)
+
+
+def ring_half_height_mm(spec=None):
+    """Полувысота кольца из его массы, мм.  [выведено]
+
+    Решается `ring_band_volume_mm3(h) = ring_g/ρ` делением пополам: объём
+    монотонен по h. Прямоугольный аннуль давал 5.18 мм — это была ПОЛОВИНА
+    высоты при полной 10.36 (ревью it7, находка 14); здесь то же самое число
+    называется полувысотой и выводится из сферической геометрии.
+    """
+    s = _spec(spec)
+    target = ring_g(s) * 1e6 / P.PB_RHO          # мм³
+    r_in, R = ring_inner_r_mm(s), ring_outer_r_mm(s)
+    lo, hi = SEAM_BED_MM / 2.0, math.sqrt(max(0.0, R * R - r_in * r_in))
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if ring_band_volume_mm3(s, mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def ring_capacity_g(spec=None):
+    """Сколько Pb влезает в пояс при зазоре 0.25 мм, г.  [выведено]
+
+    Предел — не масса, а ГЕОМЕТРИЯ: пояс закрывается на полувысоте
+    sqrt(R_out² − r_in²). Сравнение с `ring_g` и есть проверка «кольцо влезает»;
+    она не тавтологична, потому что h_max не зависит от массы.
+    """
+    s = _spec(spec)
+    r_in, R = ring_inner_r_mm(s), ring_outer_r_mm(s)
+    h_max = math.sqrt(max(0.0, R * R - r_in * r_in))
+    return ring_band_volume_mm3(s, h_max) * P.PB_RHO * 1e-6
+
+
+def ring_clearance_mm(spec=None):
+    """Минимальный зазор кольца к стенке полости, мм.  [выведено]
+
+    У сферического пояса он постоянен и равен норме модели: наружная
+    поверхность — сфера R_in − зазор.
+    """
+    return RING_CLEARANCE_MM
 
 
 def ballast_r_mm(spec=None):
@@ -800,6 +892,11 @@ def shapes(spec=None):
             if "диск" in p.name:
                 # Носитель — сплошной круг толщиной 1 мм; его габарит заметания
                 # совпадает с кругом, а не является половинным сектором.
+                # Габарит — ПОЛНЫЙ диск 1 мм: 5.65 г у Ø68 и 3.77 г у Ø57.15.
+                # Деталь 3.0 г — это 53% и 80% габарита (облегчающие окна), и
+                # сверка массы идёт по 1.02 от полного диска, а не от «полдиска»
+                # fill=0.5, из-за которого 3.0 г выглядели перевесом 6.3%
+                # (ревью it7, находка 4).
                 out.append(geom.Prism("диск #%d (заметание)" % num, body, axis,
                                       -0.5, 0.5, "annulus", r1=0.0, r2=r2,
                                       fill=1.0, m_g=p.m_g, rho=P.AL_RHO,
@@ -808,43 +905,49 @@ def shapes(spec=None):
                 out.append(geom.Prism("ось #%d" % num, body, axis,
                                       -inner_r_mm(s) + 1.5, 3.0,
                                       "annulus", r1=0.0, r2=3.0, fill=0.42,
-                                      m_g=p.m_g, rho=P.TUBE_RHO, src=p.name))
+                                      m_g=p.m_g, rho=P.TUBE_RHO, src=p.name,
+                                      slack=1.15))
             continue
         desc = (P.SHAPE_OVERRIDES.get(s.key, {}).get(p.name)
                 or P.PART_SHAPES.get(p.name))
         if desc is None:
             raise KeyError("у детали %r нет габарита в P.PART_SHAPES" % p.name)
         body, axis, lo, hi, section, fill, rho = desc
+        # Детали из PART_SHAPES — [дано]: масса из паспорта, габарит оценочный,
+        # поэтому сверка массы идёт с допуском 1.15. Детали, чья масса ВЫВЕДЕНА
+        # из геометрии (диск, груз, кольцо), проверяются по 1.02.
         if section[0] == "rect":
             out.append(geom.Prism(p.name, body, axis, lo, hi, "rect",
                                   a0=section[1], a1=section[2],
                                   b0=section[3], b1=section[4],
-                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name))
+                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name,
+                                  slack=1.15))
         else:
             out.append(geom.Prism(p.name, body, axis, lo, hi, "annulus",
                                   r1=section[1], r2=section[2],
-                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name))
-    # кольцо балласта: свободное экваториальное кольцо r2_груза..R_in,
-    # ширина — по 0.25 мм зазора с каждой стороны (это и есть проверяемый зазор)
-    ring_w = 0.5 * (inner_r_mm(s) - load_r2_mm(s)) - 0.55
-    vol = ring_g(s) * 1e6 / P.PB_RHO
-    area = math.pi * ((ring_r_mm(s) + ring_w) ** 2 - (ring_r_mm(s) - ring_w) ** 2)
-    ring_h = vol / area / 2.0
-    out.append(geom.Prism("кольцо Pb", "stator", "z", -ring_h,
-                          ring_h, "annulus",
-                          r1=ring_r_mm(s) - ring_w, r2=ring_r_mm(s) + ring_w,
-                          fill=1.0, m_g=ring_g(s), rho=P.PB_RHO))
+                                  fill=fill, m_g=p.m_g, rho=rho, src=p.name,
+                                  slack=1.15))
+    # кольцо балласта: сферический пояс между r2 груза и стенкой полости,
+    # зазор 0.25 мм с ОБЕИХ сторон по норме модели. Шов 1 мм вычтен, поэтому
+    # кольцо не стоит на плоскости z=0, а начинается на ±0.5 мм от неё.
+    ring_h = ring_half_height_mm(s)
+    bed = SEAM_BED_MM / 2.0
+    for lo, hi, tag in ((-ring_h, -bed, "низ"), (bed, ring_h, "верх")):
+        out.append(geom.Prism("кольцо Pb (%s)" % tag, "stator", "z", lo, hi,
+                              "band", r1=ring_inner_r_mm(s),
+                              r2=ring_outer_r_mm(s), fill=1.0,
+                              m_g=ring_g(s) / 2.0, rho=P.PB_RHO))
     if trim_g(s) > 0.0:
         # шайбы — узкая дуга на том же поясе, прижатая к кольцу снаружи по оси.
         # Азимут (главное для баланса) в габарит не входит: для ВЛЕЗАНИЯ шайбы
         # важны радиус и толщина, поэтому моделируется полное кольцо той же массы.
         vol = trim_g(s) * 1e6 / P.PB_RHO
-        area = 4.0 * math.pi * ring_r_mm(s) * ring_w
+        area = math.pi * (ring_outer_r_mm(s) ** 2 - ring_inner_r_mm(s) ** 2)
         z0 = ring_h + 0.6
         h = vol / area
         out.append(geom.Prism("подгоночные шайбы", "stator", "z", z0, z0 + h,
-                              "annulus", r1=ring_r_mm(s) - ring_w,
-                              r2=ring_r_mm(s) + ring_w,
+                              "annulus", r1=ring_inner_r_mm(s),
+                              r2=ring_outer_r_mm(s),
                               fill=1.0, m_g=trim_g(s), rho=P.PB_RHO))
     return tuple(out)
 
@@ -864,7 +967,7 @@ def mates(spec=None):
 def layout(spec=None, clearance_mm=0.25):
     """Проверка компоновки артикула: пересечения разных тел, габарит, массы."""
     return geom.check_layout(shapes(spec), inner_r_mm(spec), mates(spec),
-                             mass_slack=1.15, clearance=clearance_mm)
+                             mass_slack=1.02, clearance=clearance_mm)
 
 
 def layout_ok(spec=None, clearance_mm=0.25):

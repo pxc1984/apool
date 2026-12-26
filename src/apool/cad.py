@@ -159,6 +159,11 @@ class Body:
         if self.kind == "sector":
             ang = math.radians(self.ang1 - self.ang0)
             return 0.5 * ang * (self.r2 ** 2 - self.r1 ** 2) * h
+        if self.kind == "band":
+            # сферический пояс: снаружи сфера r2, изнутри цилиндр r1. Объём —
+            # кольцо минус шаровой сегмент, вырезаемый плоскостями z = lo, hi.
+            return math.pi * ((self.r2 ** 2 - self.r1 ** 2) * h
+                              - (self.hi ** 3 - self.lo ** 3) / 3.0)
         raise ValueError("неизвестный kind %r" % self.kind)
 
     def mass_g(self):
@@ -174,6 +179,11 @@ class Body:
             return ((self.a0, self.a1), (self.b0, self.b1), (self.lo, self.hi))
         if self.kind == "tube":
             return ((-self.r2, self.r2), (-self.r2, self.r2), (self.lo, self.hi))
+        if self.kind == "band":
+            # xy-радиус пояса максимален на ближайшей к экватору плоскости
+            z_near = min(abs(self.lo), abs(self.hi))
+            rad = math.sqrt(max(0.0, self.r2 ** 2 - z_near ** 2))
+            return ((-rad, rad), (-rad, rad), (self.lo, self.hi))
         # sector: экстремумы на обоих радиусах, концах и кардинальных углах.
         # Для дуги ±88.3° min(x) — r1·cos(88.3°), а не r2·cos(...).
         angles = [self.ang0, self.ang1]
@@ -190,6 +200,9 @@ class Body:
         if self.kind == "shell":
             return self.r_out
         z = max(abs(self.lo), abs(self.hi))
+        if self.kind == "band":
+            # каждая точка пояса лежит на сфере r2 — радиус от центра ровно r2
+            return self.r2
         if self.kind in ("tube", "sector"):
             # дальняя точка материала: радиус r2 на краю по оси (угол не помогает)
             return math.hypot(self.r2, z)
@@ -245,6 +258,13 @@ def _load_bodies(s):
             out.append(Body(slug, name, sh.src or name, sh.body, "box", "BATT", sh.rho,
                             sh.m_g, lo=sh.lo, hi=sh.lo + h, a0=sh.a0, a1=sh.a1,
                             b0=sh.b0, b1=sh.b1))
+        elif sh.kind == "band":
+            # половинка кольца-пояса: сферический пояс, у которого наружная
+            # поверхность — сфера, внутренняя — цилиндр (см. mass.ring_*).
+            tag = "low" if sh.lo < 0.0 else "high"
+            out.append(Body("ballast-ring-%s" % tag, name, None, "stator", "band",
+                            _mat_for(sh.rho), sh.rho, sh.m_g, lo=sh.lo, hi=sh.hi,
+                            r1=sh.r1, r2=sh.r2))
         elif sh.kind == "rect":
             out.append(Body(slug, name, sh.src or name, sh.body, "box", _mat_for(sh.rho),
                             sh.rho, sh.m_g, lo=sh.lo, hi=sh.hi, a0=sh.a0,
@@ -318,6 +338,9 @@ def _prism(b):
     if b.kind == "box":
         return geom.Prism(b.name, b.body, "z", b.lo, b.hi, "rect",
                           a0=b.a0, a1=b.a1, b0=b.b0, b1=b.b1)
+    if b.kind == "band":
+        return geom.Prism(b.name, b.body, "z", b.lo, b.hi, "band",
+                          r1=b.r1, r2=b.r2)
     return geom.Prism(b.name, b.body, "z", b.lo, b.hi, "annulus",
                       r1=min(b.r1, b.r2), r2=max(b.r1, b.r2))
 
@@ -537,7 +560,8 @@ MANIFEST_NAME = "manifest.json"
 
 
 def _ocp():
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepAlgoAPI import (BRepAlgoAPI_Common, BRepAlgoAPI_Cut,
+                                 BRepAlgoAPI_Fuse)
     from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeFace,
                                     BRepBuilderAPI_MakePolygon,
@@ -570,6 +594,15 @@ def _solid(b, ocp):
         inner = ocp["BRepPrimAPI_MakeCylinder"](Ax2(Pnt(0, 0, b.lo), Dir(0, 0, 1)),
                                                 b.r1, b.hi - b.lo).Shape()
         return Cut(outer, inner).Shape()
+    if b.kind == "band":
+        # сфера r2, обрезанная плоскостями z = lo..hi, минус цилиндр r1
+        Common = ocp["BRepAlgoAPI_Common"]
+        slab = ocp["BRepPrimAPI_MakeBox"](
+            Pnt(-300, -300, b.lo), 600, 600, b.hi - b.lo).Shape()
+        shell = Common(ocp["BRepPrimAPI_MakeSphere"](b.r2).Shape(), slab).Shape()
+        bore = ocp["BRepPrimAPI_MakeCylinder"](
+            Ax2(Pnt(0, 0, b.lo), Dir(0, 0, 1)), b.r1, b.hi - b.lo).Shape()
+        return Cut(shell, bore).Shape()
     if b.kind == "sector":
         poly = ocp["BRepBuilderAPI_MakePolygon"]()
         for p in (Pnt(b.r1, 0, b.lo), Pnt(b.r2, 0, b.lo), Pnt(b.r2, 0, b.hi),
