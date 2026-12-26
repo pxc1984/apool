@@ -33,7 +33,6 @@ import functools
 import math
 
 from . import geom
-from . import lean
 from . import params as P
 
 # ---------------------------------------------------------------------------
@@ -855,27 +854,61 @@ def layout_ok(spec=None, clearance_mm=0.25):
 
 
 # ---------------------------------------------------------------------------
-# ПРЕДЕЛ СКОРОСТИ — одно место (ревью it5, находки 4-6)
+# ГЕОМЕТРИЯ ПОПРАВКИ И ПРЕДЕЛ СКОРОСТИ — одно место
 #
-# Предел считается ОДИН раз: v_max = sqrt(500·a·s²/b_треб), где a — из модели
-# (accel_mps2), s и b_треб — из геометрии Lean-бейзлайна (L/3 и 6R/5).
+# Геометрия удара в дальний угол: линия центров (4/5, 3/5), путь битка L/3,
+# требуемый вынос b = 2R·(3/5) = 6R/5. Рот угловой лузы — круг радиуса a;
+# линия центров, проходящая в a от центра рта, даёт |3u.x − 4u.y| ≤ 12a/L = c.
+# Из x²+y²=1 и 3x−4y=e следует y = (−4e + 3√(25−e²))/25, значит полоса
+# b = 2R·y при |e| ≤ c; границы округляются наружу до 0.01 мм.
+# Всё это арифметика модели, а не константы из внешнего доказательства.
+
+def path_to_contact_m(spec=None):
+    """Путь битка до точки контакта s = L/3, м.  [выведено]"""
+    return _spec(spec).table_L_mm / 3.0 / 1000.0
+
+
+def far_offset_mm(spec=None):
+    """Требуемый вынос в дальний угол b = 6R/5, мм.  [выведено]"""
+    return 1.2 * _spec(spec).D_mm / 2.0
+
+
+def _offset_from_e(e, r_mm):
+    """Вынос b = 2R·y при 3x−4y = e, x²+y²=1 (положительная ветвь).  [выведено]"""
+    y = (-4.0 * e + 3.0 * math.sqrt(25.0 - e * e)) / 25.0
+    return 2.0 * r_mm * y
+
+
+def offset_tolerance_mm(spec=None, strict_window=False):
+    """Полоса допуска выноса по рту угловой лузы, мм.  [выведено]
+
+    Рот как круг радиуса a = рот/2; строгая модель «шар в створе» берёт
+    a = рот/2 − R. Границы округляются наружу до 0.01 мм.
+    """
+    s = _spec(spec)
+    a_mm = s.corner_mouth_mm / 2.0 - (s.D_mm / 2.0 if strict_window else 0.0)
+    c = 12.0 * a_mm / s.table_L_mm
+    r_mm = s.D_mm / 2.0
+    lo = _offset_from_e(c, r_mm)
+    hi = _offset_from_e(-c, r_mm)
+    return (math.floor(lo * 100.0) / 100.0, math.ceil(hi * 100.0) / 100.0)
+
 
 def speed_limit_geometry(spec=None):
-    """(s пути до цели, b_треб) для артикула, мм/м.  [Apool.far_offset_generic]"""
-    s = _spec(spec)
-    if s.D_mm > 60.0:
-        return lean.PYR_S_M, lean.PYR_B_REQ_MM
-    return lean.POOL_S_M, lean.POOL_B_REQ_MM
+    """(s пути до цели, b_треб) для артикула: L/3 и 6R/5.  [выведено]"""
+    return path_to_contact_m(spec), far_offset_mm(spec)
 
 
 def speed_limit_mps(spec=None):
     """Предел скорости по критерию b ≤ 500·a·s²/v², м/с.  [выведено]
 
+    v_max = sqrt(500·a·s²/b), где a — accel_mps2 артикула, s — путь L/3,
+    b — требуемый вынос 6R/5 (b в мм даёт множитель 1000 от смещения в м).
     Это ЕДИНСТВЕННОЕ место, где предел считается: README, документы и отчёт
-    печатают это число. Бейзлайн Lean (a = 0.2899) — не предел Ø68.
+    печатают это число.
     """
     s_m, b_mm = speed_limit_geometry(spec)
-    return lean.speed_limit_mps(accel_mps2(spec), s_m, b_mm)
+    return math.sqrt(500.0 * accel_mps2(spec) * s_m * s_m / b_mm)
 
 
 def correction_at_speed_mm(spec=None, v=1.0):

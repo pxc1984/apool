@@ -13,7 +13,7 @@ import math
 import sys
 
 from . import params as P
-from . import ball, control, drive, impact, lean, mass, vision, v0
+from . import ball, control, drive, impact, mass, vision, v0
 
 
 def fmt_row(cols, widths):
@@ -136,8 +136,9 @@ def report():
     add(f"  сверка: при 1.00 м/с смещение за путь {mass.correction_at_speed_mm(act):.0f} мм "
         f"(допуск {b_mm:.1f}); до допуска хватает пути "
         f"{mass.path_to_required_m(act):.2f} м")
-    add(f"  старый бейзлайн Lean (a = {lean.PYR_A_MPS2:.4f}) даёт "
-        f"{lean.PYR_SPEED_LIMIT_MPS:.3f} м/с — это НЕ этот артикул")
+    add("  допуск выноса (рот угловой лузы): "
+        f"[{mass.offset_tolerance_mm(act)[0]:.2f}, "
+        f"{mass.offset_tolerance_mm(act)[1]:.2f}] мм")
     add("")
     add("  ГЕОМЕТРИЯ СБОРКИ (габариты деталей, а не только массы)")
     for s in (P.PYR68, P.PYR68_2AX, P.POOL57):

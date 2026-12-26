@@ -10,7 +10,7 @@ import os
 import re
 import unittest
 
-from apool import ball, control, drive, lean, mass, params as P, v0
+from apool import ball, control, drive, mass, params as P, v0
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -93,7 +93,7 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",             # 25.1
                 f"{mass.load_mass_g()*mass.max_offset_mm()/P.ACTIVE.M_g:.2f} мм",  # 2.79
                 "$70",
-                f"{lean.PYR_B_REQ_MM:.1f} мм",                          # 40.8
+                f"{mass.far_offset_mm(P.PYR68):.1f} мм",                 # 40.8
                 f"{mass.speed_limit_mps():.3f} м/с",                    # 3.040 — из модели
             ],
             design: [
@@ -110,8 +110,9 @@ class DocsNumbersTest(unittest.TestCase):
                 f"{mass.pendulum_omega_rad_s():.1f} рад/с",
                 f"{mass.hang_free_speed_mps():.2f} м/с",                # 0.85
                 f"e = {mass.com_offset_mm():.3f} мм",                   # e = 0.030 мм
-                f"{lean.PYR_B_REQ_MM:.1f} мм",
-                f"{lean.PYR_TOL_MM[0]:.2f}, {lean.PYR_TOL_MM[1]:.2f}",  # 39.40, 42.17
+                f"{mass.far_offset_mm(P.PYR68):.1f} мм",
+                f"{mass.offset_tolerance_mm(P.PYR68)[0]:.2f}, "
+                f"{mass.offset_tolerance_mm(P.PYR68)[1]:.2f}",         # 39.40, 42.17
                 f"{mass.speed_limit_mps():.3f}",                        # 3.040
             ],
         }

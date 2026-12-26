@@ -195,6 +195,8 @@ class BallSpec:
     ring_g: float          # кольцо Pb на экваторе, г (симметрично)
     trim_g: float          # подгоночные шайбы, г (точечно)
     trim_az_deg: float     # азимут шайб, ° (0 = +x)
+    table_L_mm: float      # длина игрового поля стола артикула, мм [дано]
+    corner_mouth_mm: float # рот угловой лузы, мм [дано]
     parts: tuple           # tuple[Part]
 
 
@@ -250,14 +252,16 @@ POOL57 = BallSpec(
     key="pool57", label="пул Ø57.15, 170 г, одна ось",
     D_mm=57.15, M_g=170.0, layers=(("Al", 4.0),), axes=1,
     load_g=40.0, load_r1_frac=0.36, load_r2_frac=0.86, load_angle_deg=176.6,
-    ring_g=4.27, trim_g=0.0, trim_az_deg=0.0, parts=_POOL_PARTS,
+    ring_g=4.27, trim_g=0.0, trim_az_deg=0.0,
+    table_L_mm=2540.0, corner_mouth_mm=114.3, parts=_POOL_PARTS,
 )
 
 PYR68 = BallSpec(
     key="pyr68", label="пирамида Ø68, 281 г, одна ось",
     D_mm=68.0, M_g=281.0, layers=(("PHEN", 1.5), ("Al", 2.5)), axes=1,
     load_g=65.0, load_r1_frac=0.28, load_r2_frac=0.86, load_angle_deg=176.6,
-    ring_g=63.823, trim_g=0.0, trim_az_deg=0.0, parts=_PYR_PARTS,
+    ring_g=63.823, trim_g=0.0, trim_az_deg=0.0,
+    table_L_mm=3500.0, corner_mouth_mm=74.0, parts=_PYR_PARTS,
 )
 
 # ОТОЗВАНА (итерация 06): двухосная сборка it05. Массы, c и тяга её считаются
@@ -267,7 +271,8 @@ PYR68_2AX = BallSpec(
     key="pyr68_2ax", label="пирамида Ø68, 281 г, две оси (отозвана)",
     D_mm=68.0, M_g=281.0, layers=(("PHEN", 1.5), ("Al", 2.5)), axes=2,
     load_g=41.0, load_r1_frac=0.28, load_r2_frac=0.86, load_angle_deg=176.6,
-    ring_g=27.723, trim_g=3.10, trim_az_deg=0.0, parts=_PYR_2AX_PARTS,
+    ring_g=27.723, trim_g=3.10, trim_az_deg=0.0,
+    table_L_mm=3500.0, corner_mouth_mm=74.0, parts=_PYR_2AX_PARTS,
 )
 
 ARTICLES = {POOL57.key: POOL57, PYR68.key: PYR68}
