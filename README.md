@@ -451,7 +451,7 @@ tests/         инварианты конструкции, а не покрыт
 docs/          записка (design.md §11), развилка (decision.md), смета (cost.md)
 reviews/       ревью 01..05 и отчёты итераций
 fig/           артефакты: SVG и PDF четырёх листов (коммитятся)
-sim/           rapier3d: динамика качения и управления, три прогона + oneaxis
+sim/           rapier3d: качение и управление, прогоны pot/oneaxis/hinge/radial
 pyproject.toml зависимости Python (extras: fig, dev) — источник истины
 uv.lock        лок целиком; requirements.txt — он же с хешами для pip (make lock)
 Cargo.toml     workspace над sim/ (реестр крейтов — корневой Cargo.lock)
