@@ -44,6 +44,23 @@ def _spec(spec):
     return P.ACTIVE if spec is None else spec
 
 
+def is_radial(spec=None):
+    """True, если груз ходит РАДИАЛЬНО (ползун через центр), а не на фиксированном плече."""
+    s = _spec(spec)
+    return s.load_motion == "radial" and s.stroke_mm > 0.0
+
+
+def radial_load_r_mm(spec=None):
+    """Радиус тела ползуна, мм."""
+    return _spec(spec).load_d_mm / 2.0
+
+
+def radial_sweep_half_mm(spec=None):
+    """Полуход заметания ползуна: stroke + L/2 (торец груза в полном выносе), мм."""
+    s = _spec(spec)
+    return s.stroke_mm + s.load_len_mm / 2.0
+
+
 def ball_specs():
     """Оба артикула для сравнения: (spec, ...)."""
     return (P.POOL57, P.PYR68)
@@ -139,16 +156,23 @@ def load_phi_rad(spec=None):
 
 def load_r1_mm(spec=None):
     s = _spec(spec)
+    if is_radial(s):
+        return 0.0
     return s.load_r1_frac * inner_r_mm(s)
 
 
 def load_r2_mm(spec=None):
+    """Наружный радиус груза (для ползуна — радиус ЗАМЕТАНИЯ в плоскости z=0)."""
     s = _spec(spec)
+    if is_radial(s):
+        return math.hypot(radial_sweep_half_mm(s), radial_load_r_mm(s))
     return s.load_r2_frac * inner_r_mm(s)
 
 
 def load_area_mm2(spec=None):
-    """Площадь сектора кольца: 0.5·φ·(r2²−r1²).  [выведено]"""
+    """Площадь сектора кольца: 0.5·φ·(r2²−r1²); у ползуна — π·r².  [выведено]"""
+    if is_radial(spec):
+        return math.pi * radial_load_r_mm(spec) ** 2
     phi = load_phi_rad(spec)
     return 0.5 * phi * (load_r2_mm(spec) ** 2 - load_r1_mm(spec) ** 2)
 
@@ -159,12 +183,16 @@ def load_mass_g(spec=None):
 
 
 def load_t_mm(spec=None):
-    """Толщина сектора по оси диска, мм, выведена из массы.  [выведено]"""
+    """Толщина сектора по оси диска, мм; у ползуна — длина тела.  [выведено]"""
+    if is_radial(spec):
+        return _spec(spec).load_len_mm
     return load_mass_g(spec) / (load_area_mm2(spec) * P.MS_MASS_RHO * 1e-6)
 
 
 def load_cm_mm(spec=None):
-    """Радиус ЦМ сектора кольца, мм.  [выведено]"""
+    """Радиус ЦМ сектора кольца, мм; у ползуна — вынос ЦМ (полный ход).  [выведено]"""
+    if is_radial(spec):
+        return _spec(spec).stroke_mm
     a = load_phi_rad(spec) / 2.0
     r1, r2 = load_r1_mm(spec), load_r2_mm(spec)
     return (2.0 * math.sin(a) / (3.0 * a)) * (r2 ** 3 - r1 ** 3) / (r2 ** 2 - r1 ** 2)
@@ -172,11 +200,21 @@ def load_cm_mm(spec=None):
 
 def load_envelope_mm(spec=None):
     """Габарит груза в сфере: sqrt(r2² + (t/2)²), мм.  [выведено]"""
+    if is_radial(spec):
+        return load_r2_mm(spec)
     return math.hypot(load_r2_mm(spec), load_t_mm(spec) / 2.0)
 
 
 def load_inertia(spec=None):
     """Моменты одного груза, кг·м²: (I оси диска, I качения, k² мм²).  [выведено]"""
+    if is_radial(spec):
+        s = _spec(spec)
+        r = radial_load_r_mm(s)
+        m = load_mass_g(s) / 1000.0
+        # Цилиндр: I оси = m·r²/2; k² = L²/12 + r²/4 (теорема Гюйгенса для
+        # качения поперёк оси цилиндра).
+        k2 = s.load_len_mm ** 2 / 12.0 + r ** 2 / 4.0
+        return m * r ** 2 / 2.0 * 1e-6, m * k2 * 1e-6, k2
     a = load_phi_rad(spec) / 2.0
     r1, r2 = load_r1_mm(spec), load_r2_mm(spec)
     m = load_mass_g(spec) / 1000.0
@@ -189,7 +227,9 @@ def load_inertia(spec=None):
 
 
 def max_offset_mm(spec=None):
-    """Вынос ЦМ груза, мм — постоянный.  [выведено]"""
+    """Вынос ЦМ груза, мм: полный ход ползуна или постоянное плечо сектора."""
+    if is_radial(spec):
+        return _spec(spec).stroke_mm
     return load_cm_mm(spec)
 
 
@@ -520,6 +560,46 @@ def thrust_envelope(spec=None, delta_deg=90.0):
 SIM_ALONG_AXIS_MM = 202.91
 
 
+def radial_thrust_gain(phi_deg):
+    """Доля полной тяги в направлении φ от оси направляющей: |cos φ|.  [выведено]
+
+    Радиальный ползун даёт тягу только вдоль направляющей (в обе стороны,
+    знак задаётся тем, куда выдвинут груз).  Поэтому в направлении поперёк
+    направляющей доля падает до нуля; мёртвая зона — вокруг 90°.
+    """
+    return abs(math.cos(math.radians(phi_deg)))
+
+
+def radial_dead_zone_deg(spec=None, n_phi=3600):
+    """Полуширина мёртвой зоны радиального хода, ° — ПЕРЕБОРОМ направлений.
+
+    Не формула: идём по φ от 0 до 90° с шагом 90/n_phi, считаем
+    `radial_thrust_gain` и берём первую точку, где доля ниже требуемой
+    `thrust_gain_required`.  Полуширина = 90° − эта точка.
+    """
+    need = thrust_gain_required(spec)
+    dead = []
+    for k in range(n_phi + 1):
+        phi = 90.0 * k / n_phi
+        if radial_thrust_gain(phi) < need:
+            dead.append(phi)
+    if not dead:
+        return 0.0
+    return 90.0 - min(dead)
+
+
+def thrust_gain_by_angle(spec=None, phi_deg=0.0):
+    """Доля тяги в направлении φ от оси направляющей/каретки, 0..1.
+
+    Шарнир — перебор поз (`hinge_thrust_gain`); радиальный ползун — |cos φ|;
+    диск с фиксированным плечом — тоже |cos φ| (тяга вдоль линии выноса).
+    """
+    s = _spec(spec)
+    if s.elev_deg > 0.0:
+        return hinge_thrust_gain(s, phi_deg)
+    return radial_thrust_gain(phi_deg)
+
+
 def dead_zone_deg(spec=None):
     """Полуширина мёртвой зоны вокруг поперечного направления, °.  [выведено]
 
@@ -530,11 +610,14 @@ def dead_zone_deg(spec=None):
     к рысканию (труба и ось поворачиваются вместе), поэтому довернуть его нечем:
     ни фаза груза, ни мотор его не меняют (ревью it7, находка 1).
     """
-    if _spec(spec).elev_deg > 0.0:
+    s = _spec(spec)
+    if s.elev_deg > 0.0:
         # Шарнир: второе направление ловится возвышением, а не ориентацией
         # трубы, поэтому мёртвая зона — не формула, а перебор поз.
-        return hinge_dead_zone_deg(spec)
-    ratio = min(1.0, far_offset_mm(spec) / SIM_ALONG_AXIS_MM)
+        return hinge_dead_zone_deg(s)
+    if is_radial(s):
+        return radial_dead_zone_deg(s)
+    ratio = min(1.0, far_offset_mm(s) / SIM_ALONG_AXIS_MM)
     return 90.0 - math.degrees(math.acos(ratio))
 
 
@@ -918,9 +1001,18 @@ def com_offset_states(spec=None):
             for label, distance in distances]
 
 
-def v_min_states(spec=None):
-    """Кортеж e для достижимых состояний из `com_offset_states`."""
+def e_states(spec=None):
+    """Кортеж e для достижимых состояний из `com_offset_states`, мм.  [выведено]
+
+    Не `v_min`: e — это смещение ЦМ, а не порог скорости. Имя прежней обёртки
+    (`v_min_states`) читалось как «скорости состояний» и уже один раз путало.
+    """
     return tuple(row[1] for row in com_offset_states(spec))
+
+
+def v_min_states(spec=None):
+    """Пороги скорости по состояниям, м/с — `v_min` для каждого e.  [выведено]"""
+    return tuple(v_min_for_e_mm(e, spec) for e in e_states(spec))
 
 
 # ---------------------------------------------------------------------------
@@ -1000,6 +1092,42 @@ def _part_descs(s, p):
     return (desc,)
 
 
+def _radial_shapes(s):
+    """Габариты радиального артикула: ползун, направляющая, каретка, привод.
+
+    Груз — цилиндр r=11, L=21.78, ходящий по x от −22.95 до +22.95; его габарит
+    — ЗАМЕТАНИЕ (сплошной цилиндр по всему ходу), поэтому масса сверяется с
+    объёмом заметания, а не тела.  [выведено]
+    """
+    out = [geom.Prism("груз-ползун (заметание)", "car", "x",
+                      -radial_sweep_half_mm(s), radial_sweep_half_mm(s),
+                      "annulus", r1=0.0, r2=radial_load_r_mm(s),
+                      fill=1.0, m_g=load_mass_g(s), rho=P.MS_MASS_RHO)]
+    for p in s.parts:
+        for k, desc in enumerate(_part_descs(s, p)):
+            body, axis, lo, hi, section, fill, rho = desc
+            name = p.name if len(_part_descs(s, p)) == 1 else "%s #%d" % (p.name, k + 1)
+            if section[0] == "rect":
+                out.append(geom.Prism(name, body, axis, lo, hi, "rect",
+                                      a0=section[1], a1=section[2],
+                                      b0=section[3], b1=section[4],
+                                      fill=fill, m_g=p.m_g, rho=rho,
+                                      src=p.name, slack=1.15))
+            else:
+                out.append(geom.Prism(name, body, axis, lo, hi, "annulus",
+                                      r1=section[1], r2=section[2],
+                                      fill=fill, m_g=p.m_g, rho=rho,
+                                      src=p.name, slack=1.15))
+    ring_h = ring_half_height_mm(s)
+    bed = SEAM_BED_MM / 2.0
+    for lo, hi, tag in ((-ring_h, -bed, "низ"), (bed, ring_h, "верх")):
+        out.append(geom.Prism("кольцо Pb (%s)" % tag, "stator", "z", lo, hi,
+                              "band", r1=ring_inner_r_mm(s),
+                              r2=ring_outer_r_mm(s), fill=1.0,
+                              m_g=ring_g(s) / 2.0, rho=P.PB_RHO))
+    return tuple(out)
+
+
 def shapes(spec=None):
     """Габариты сборки артикула: tuple[geom.Prism].  [выведено]
 
@@ -1009,6 +1137,8 @@ def shapes(spec=None):
     заполнения.
     """
     s = _spec(spec)
+    if is_radial(s):
+        return _radial_shapes(s)
     t = load_t_mm(s)
     r1, r2 = load_r1_mm(s), load_r2_mm(s)
     out = []
@@ -1091,6 +1221,22 @@ def mates(spec=None):
     """
     s = _spec(spec)
     out = []
+    if is_radial(s):
+        # Объявленные посадки радиального узла: ползун/каретка на направляющей,
+        # рейка на каретке, магнит детента в ползуне, рейка в зацеплении.
+        out.extend((
+            ("груз-ползун (заметание)", "каретка Al Ø22"),
+            ("груз-ползун (заметание)", "направляющая Al Ø4"),
+            ("каретка Al Ø22", "направляющая Al Ø4"),
+            ("магнит детента", "груз-ползун (заметание)"),
+            ("магнит детента", "направляющая Al Ø4"),
+            ("рейка стальная m0.5", "груз-ползун (заметание)"),
+            ("рейка стальная m0.5", "каретка Al Ø22"),
+            ("каретка Al Ø22", "магнит детента"),
+            ("рейка стальная m0.5", "пинион m0.5 z18"),
+            ("мотор N20 (радиальный)", "энкодер AS5600 (радиальный)"),
+        ))
+        return tuple(out)
     for i in range(s.axes):
         num = i + 1
         out.append(("груз-сектор #%d (заметание)" % num, "диск #%d (заметание)" % num))
@@ -1651,6 +1797,59 @@ def rotation_time_s(v, spec=None):
 def summary(spec=None):
     """Ключевые числа одной таблицей: (что, значение).  [выведено]"""
     s = _spec(spec)
+    if is_radial(s):
+        from . import radial          # ленивый импорт: radial сам импортирует mass
+        rows = [
+            ("артикул", s.label),
+            ("масса / диаметр", "%.0f г / %.2f мм" % (s.M_g, s.D_mm)),
+            ("оболочка", "%s, %.1f г, c=%.3f"
+             % (" + ".join("%s %.1f" % (m, t) for m, t in s.layers),
+                shell_mass_g(s), shell_c(s))),
+            ("груз-ползун", "Ø%.1f × %.2f мм, %.1f г, ход %.2f мм"
+             % (s.load_d_mm, s.load_len_mm, load_mass_g(s), max_offset_mm(s))),
+            ("привод", s.drive),
+            ("вынос ЦМ груза", "0..%.2f мм" % max_offset_mm(s)),
+            ("момент на ось", "%.2f мН·м" % (torque_nm(s) * 1000)),
+            ("разгон на ось", "%.3f м/с² (%.0f%% μ·g)"
+             % (accel_axis_mps2(s), slip_fraction(s) * 100)),
+            ("направления", "линия вдоль направляющей; мёртвая зона %.1f°"
+             % dead_zone_deg(s)),
+            ("I/(m·r²)", "%.3f" % inertia_ratio(s, "roll")),
+            ("рабочая полоса выноса", "d = %.1f..%.1f мм (наш %.2f — в полосе)"
+             % (P.RADIAL_D_BAND_MM[0], P.RADIAL_D_BAND_MM[1], max_offset_mm(s))),
+            ("ход 0→12.05 мм", "%.0f мс на шине %.1f В (цель ≤96)"
+             % (radial.stroke_time_ms(s), P.MS_BATT_V)),
+            ("полный цикл туда-обратно", "%.0f мс (ход %.0f + возврат %.0f) — %s"
+             % (radial.cycle_time_ms(s), radial.stroke_time_ms(s),
+                radial.return_time_ms(s),
+                "влезает" if radial.cycle_time_ms(s) <= P.RADIAL_CYCLE_LIMIT_MS
+                else "НЕ влезает в %.0f мс: лечение — перекидная пружина/кулачок"
+                     % P.RADIAL_CYCLE_LIMIT_MS)),
+            ("повторяемость хода", "%.0f мс разброс при 4.2→3.0 В (нужно ≤2)"
+             % (max(r[1] for r in radial.repeatability(s))
+                - min(r[1] for r in radial.repeatability(s)))),
+            ("правка вынос+возврат", "%.0f мДж"
+             % (radial.energy_per_cycle_j(s) * 1000)),
+            ("обороты", "%.0f холостых, нужно %.0f"
+             % (motor_rpm(P.MS_BATT_V),
+                60.0 * max_offset_mm(s) / 1000.0
+                / (s.pinion_r_mm / 1000.0) / (radial.stroke_time_s(s)) / (2 * math.pi))),
+            ("правок на заряд", "%.0f (мотор)"
+             % (battery_j(s) / radial.energy_per_cycle_j(s))),
+            ("ожидание / игра", "%.1f / %.2f ч"
+             % (standby_hours(s),
+                battery_ah(s) / (P.MS_STANDBY_MA / 1000.0
+                                 + radial.energy_per_cycle_j(s) / P.MS_BATT_V))),
+            ("неувязка масс", "%+.3f г" % closure_error(s)),
+            ("кольцо Pb", "%.2f г (вход)" % ring_g(s)),
+            ("U до подгонки", "%.1f г·мм" % unbalance_gmm(s)),
+            ("e в парковке", "%.3f мм" % com_offset_mm(s)),
+            ("e на полном ходу", "%.3f мм" % com_offset_states(s)[2][1]),
+            ("v_min парковки", "%.3f м/с" % v_min_mps(s)),
+            ("плотность", "%.2f г/см³" % density_g_cm3(s)),
+            ("мотор stall 3.7 В", "%.2f А" % motor_stall_current_a(P.MS_BATT_V)),
+        ]
+        return rows
     t_flip, w_max, w_final, e_flip = flip_kinematics(s, P.MS_BATT_V, 180.0)
     t90, _, _, e90 = flip_kinematics(s, P.MS_BATT_V, 90.0)
     rows = [
